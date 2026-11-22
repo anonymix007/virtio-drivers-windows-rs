@@ -3307,7 +3307,7 @@ impl Adapter {
 
         for &scanout in targets {
             if let Some((dropped_addr, dropped_alloc)) = state.outputs[scanout as usize].as_ref().unwrap().flipq.force_push((alloc.clone(), addr)) {
-                warn!("{}: dropped scanout: {:?}", function!(), dropped_alloc);
+                trace!("{}: dropped scanout: {:?}", function!(), dropped_alloc);
             }
         }
 
