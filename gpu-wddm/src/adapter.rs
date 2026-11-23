@@ -1880,9 +1880,9 @@ impl Adapter {
 
                 driver_caps.MemoryManagementCaps.PagingNode = Engine::Paging.into();
 
-                // TODO: I don't think we can realistically support this
-                // It's the same story as with preemption all over again
-                driver_caps.SupportPerEngineTDR = false as _;
+                // TODO: I don't think we can realistically support this, but needs
+                // an actual investigation when the time will come to implement TDR
+                driver_caps.SupportPerEngineTDR = true as _;
                 driver_caps.SupportDirectFlip = true as _;
                 driver_caps.SchedulingCaps.set_MultiEngineAware(true);
                 driver_caps.SchedulingCaps.set_PreemptionAware(true);
