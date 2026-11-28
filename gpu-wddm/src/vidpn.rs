@@ -514,6 +514,14 @@ impl<'a> VidPnSourceModeGuard<'a> {
         self.0.take()
     }
 
+    pub fn resolution(&self) -> Option<(u32, u32)> {
+        let mode = self.0.as_ref()?;
+        if mode.Type != D3DKMDT_VIDPN_SOURCE_MODE_TYPE::D3DKMDT_RMT_GRAPHICS {
+            return None
+        }
+
+        Some(unsafe { (mode.Format.Graphics.PrimSurfSize.cx, mode.Format.Graphics.PrimSurfSize.cy) })
+    }
 }
 
 impl<'a> Drop for VidPnSourceModeGuard<'a> {
@@ -717,6 +725,10 @@ impl<'a> VidPnTargetModeGuard<'a> {
         self.0.take()
     }
 
+    pub fn resolution(&self) -> Option<(u32, u32)> {
+        let mode = self.0.as_ref()?;
+        Some((mode.VideoSignalInfo.ActiveSize.cx, mode.VideoSignalInfo.ActiveSize.cy))
+    }
 }
 
 impl<'a> Drop for VidPnTargetModeGuard<'a> {
