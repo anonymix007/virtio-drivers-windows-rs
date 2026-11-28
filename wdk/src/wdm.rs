@@ -881,11 +881,13 @@ pub fn mm_map_locked_pages_specify_cache(mdl: &MdlOwned, user: bool, cache: MEMO
 
 impl Drop for MdlOwned {
     fn drop(&mut self) {
+        assert_irql!(<= DISPATCH_LEVEL);
         unsafe { IoFreeMdl(self.0) }
     }
 }
 
 pub fn mm_unmap_locked_pages(mdl: &MdlOwned, addr: NonNull<u8>) {
+    assert_irql!(<= DISPATCH_LEVEL);
     unsafe { MmUnmapLockedPages(addr.as_ptr() as _, mdl.0) };
 }
 
@@ -901,4 +903,83 @@ pub fn mm_map_io_space(addr: u64, len: u64, cache: MEMORY_CACHING_TYPE) -> Optio
 pub fn mm_unmap_io_space(addr: NonNull<u8>, len: u64) {
     assert_irql!(<= DISPATCH_LEVEL);
     unsafe { MmUnmapIoSpace(addr.as_ptr() as *mut _, len) };
+}
+
+/*
+#[pin_data]
+pub struct UnicodeString<const N: usize> {
+    #[pin]
+    buf: [WCHAR; N],
+    string: UNICODE_STRING,
+}
+
+impl<const N: usize> UnicodeString<N> {
+    pub fn init() -> impl PinInit<Self> {
+        pin_init!(
+            Self {
+                buf: [0; _],
+                string: UNICODE_STRING {
+                    Buffer: buf.as_mut_ptr(),
+                    Length: 0,
+                    MaximumLength: 0,
+                },
+            }
+        )
+    }
+}
+
+impl<const N: usize> TryFrom<&str> for Pin<UnicodeString<N>> {
+    type Error = usize;
+
+    fn try_from(string: &str) -> Result<Self, usize> {
+        if Self::N < string.len() * 2 {
+            return Err(string.len() * 2 - Self::N)
+        }
+
+        stack_pin_init!(let out = UnicodeString::init());
+        RtlUTF8ToUnicodeN
+
+        todo!()
+    }
+}*/
+
+#[derive(Debug)]
+#[repr(transparent)]
+pub struct DeviceRegKey(HANDLE);
+
+impl DeviceRegKey {
+    pub fn open(device_object: PDEVICE_OBJECT, key_type: u32, access: ACCESS_MASK) -> Result<Self, winresult::NtStatus> {
+        let mut device_reg_key = null_mut();
+        wdm_call_status!(== PASSIVE_LEVEL | IoOpenDeviceRegistryKey(device_object, key_type, access, &mut device_reg_key))?;
+        Ok(DeviceRegKey(device_reg_key))
+    }
+
+    pub fn set_value_string(&self, name: &[WCHAR], data: &[WCHAR]) -> Result<(), winresult::NtStatus> {
+        if name.last() != Some(&0u16) {
+            return Err(winresult::STATUS::NAME_TOO_LONG);
+        }
+
+        if data.last() != Some(&0u16) {
+            return Err(winresult::STATUS::NAME_TOO_LONG);
+        }
+
+        let mut name_string = unsafe { zeroed() };
+
+        assert_irql!( <= DISPATCH_LEVEL);
+        unsafe { RtlInitUnicodeString(&mut name_string, name.as_ptr()); }
+
+        wdm_call_status!(== PASSIVE_LEVEL | ZwSetValueKey(self.0, &mut name_string, 0, REG_SZ, data.as_ptr() as _, (data.len() * size_of::<WCHAR>()) as _))?;
+
+        Ok(())
+    }
+}
+
+impl Drop for DeviceRegKey {
+    fn drop(&mut self) {
+        assert_irql!(== PASSIVE_LEVEL);
+        let status = winresult::NtStatus::from(unsafe { ZwClose(self.0) });
+        if !status.is_success() {
+            error!("failed to ZwClose DeviceRegKey: {:?}", status);
+        }
+    }
 }
