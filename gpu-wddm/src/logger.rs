@@ -5,10 +5,82 @@ use log::{LevelFilter, Log, Metadata, Record, SetLoggerError};
 use wdk::spin::{
     TimeoutMutex,
 };
-// TODO: aarch64
-use uart_16550::{Config, Uart16550Tty, backend::PioBackend};
 
-type SerialPort = Uart16550Tty<PioBackend>;
+// TODO: DbgPrintEx logger
+
+#[cfg(target_arch = "x86_64")]
+mod x86_64 {
+    use core::fmt::{Write, Error};
+
+    use uart_16550::{Config, Uart16550Tty, backend::PioBackend};
+
+    const SERIAL_PORT: u16 = 0x3f8;
+
+    #[repr(transparent)]
+    pub struct SerialPort(Uart16550Tty<PioBackend>);
+
+    impl SerialPort {
+        pub fn new() -> Self {
+            Self(unsafe { Uart16550Tty::new_port(SERIAL_PORT, Config::default()) }.unwrap())
+        }
+    }
+
+    impl Write for SerialPort {
+        fn write_str(&mut self, v: &str) -> Result<(), Error> {
+            self.0.write_str(v)
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+use x86_64::SerialPort;
+
+#[cfg(target_arch = "aarch64")]
+mod aarch64 {
+    use core::{
+        fmt::{Write, Error},
+        ptr::NonNull,
+    };
+    use arm_pl011_uart::{PL011Registers, Uart, UniqueMmioPointer};
+    use wdk::wdm::{
+        mm_map_io_space,
+        mm_unmap_io_space,
+        MEMORY_CACHING_TYPE,
+    };
+
+    const PL011_BASE_ADDRESS: u64 = 0x900_0000;
+
+    pub struct SerialPort {
+        uart: Uart<'static>,
+        addr: NonNull<u8>,
+    }
+
+    unsafe impl Send for SerialPort {}
+
+    impl SerialPort {
+        pub fn new() -> Self {
+            let addr = mm_map_io_space(PL011_BASE_ADDRESS, size_of::<PL011Registers>() as _, MEMORY_CACHING_TYPE::MmNonCached).unwrap();
+            let uart = Uart::new(unsafe { UniqueMmioPointer::new(addr.cast::<PL011Registers>()) });
+
+            Self { uart, addr }
+        }
+    }
+
+    impl Drop for SerialPort {
+        fn drop(&mut self) {
+            mm_unmap_io_space(self.addr, size_of::<PL011Registers>() as _);
+        }
+    }
+
+    impl Write for SerialPort {
+        fn write_str(&mut self, v: &str) -> Result<(), Error> {
+            self.uart.write_str(v)
+        }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+use aarch64::SerialPort;
 
 use crossbeam_queue::ArrayQueue;
 
@@ -56,7 +128,6 @@ impl<const MAX_LEN: usize> BufferWriter<MAX_LEN> {
     }
 }
 
-const SERIAL_PORT: u16 = 0x3f8;
 struct Logger {
     uart: TimeoutMutex<Option<SerialPort>>,
     // TODO: thingbuf::StaticThingBuf with push_ref might be more efficient
@@ -115,7 +186,7 @@ pub fn set_log_level_temp(max_level: LevelFilter) -> LogLevelGuard {
 }*/
 
 pub fn init(max_level: LevelFilter) -> Result<(), SetLoggerError> {
-    let uart = unsafe { SerialPort::new_port(SERIAL_PORT, Config::default()) }.unwrap();
+    let uart = SerialPort::new();
 
     LOGGER.replace(Logger {
         uart: TimeoutMutex::new(Some(uart)),
