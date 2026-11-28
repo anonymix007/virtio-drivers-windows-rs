@@ -3433,11 +3433,21 @@ impl Adapter {
 
             let output = state.outputs[path.VidPnTargetId as usize].as_ref().ok_or(STATUS::GRAPHICS_INVALID_VIDEO_PRESENT_TARGET)?;
 
-            if (enum_cofunc_modality.EnumPivotType != D3DKMDT_ENUMCOFUNCMODALITY_PIVOT_TYPE::D3DKMDT_EPT_VIDPNSOURCE) || (enum_cofunc_modality.EnumPivot.VidPnSourceId != path.VidPnSourceId) {
-                let source_mode_set = vidpn.acquire_source_mode_set_autorelease(path.VidPnSourceId).inspect_err(|e|
-                    error!("{}: failed to acquire source mode set for source {}: {:?}", function!(), path.VidPnSourceId, e)
-                )?;
+            let target_mode_set = vidpn.acquire_target_mode_set_autorelease(path.VidPnTargetId).inspect_err(|e|
+                error!("{}: failed to acquire target mode set for target {}: {:?}", function!(), path.VidPnTargetId, e)
+            )?;
+            let pinned_target_resolution = target_mode_set.acquire_pinned_mode_info_autorelease().inspect_err(|e|
+                error!("{}: failed to acquire pinned mode info: {:?}", function!(), e)
+            )?.map(|t| t.resolution());
 
+            let source_mode_set = vidpn.acquire_source_mode_set_autorelease(path.VidPnSourceId).inspect_err(|e|
+                error!("{}: failed to acquire source mode set for source {}: {:?}", function!(), path.VidPnSourceId, e)
+            )?;
+            let pinned_source_resolution = source_mode_set.acquire_pinned_mode_info_autorelease().inspect_err(|e|
+                error!("{}: failed to acquire pinned mode info: {:?}", function!(), e)
+            )?.map(|s| s.resolution());
+
+            if (enum_cofunc_modality.EnumPivotType != D3DKMDT_ENUMCOFUNCMODALITY_PIVOT_TYPE::D3DKMDT_EPT_VIDPNSOURCE) || (enum_cofunc_modality.EnumPivot.VidPnSourceId != path.VidPnSourceId) {
                 let pinned_source_mode_info = source_mode_set.acquire_pinned_mode_info_autorelease().inspect_err(|e|
                     error!("{}: failed to acquire pinned mode info: {:?}", function!(), e)
                 )?;
@@ -3451,7 +3461,7 @@ impl Adapter {
                     debug!("{}: creating new source modeset", function!());
                     let source_mode_set = vidpn.create_new_source_mode_set_autorelease(path.VidPnSourceId)?;
 
-                    for mode in output.modes.iter() {
+                    for mode in output.modes.iter().filter(|m| pinned_target_resolution.is_none_or(|t| t == Some((m.width, m.height)))) {
                         debug!("{}: creating new mode: {:?}", function!(), mode);
 
                         let mut mode_info = source_mode_set.create_new_mode_info_autorelease()?;
@@ -3469,10 +3479,6 @@ impl Adapter {
             }
 
             if (enum_cofunc_modality.EnumPivotType != D3DKMDT_ENUMCOFUNCMODALITY_PIVOT_TYPE::D3DKMDT_EPT_VIDPNTARGET) || (enum_cofunc_modality.EnumPivot.VidPnTargetId != path.VidPnTargetId) {
-                let target_mode_set = vidpn.acquire_target_mode_set_autorelease(path.VidPnTargetId).inspect_err(|e|
-                    error!("{}: failed to acquire target mode set for target {}: {:?}", function!(), path.VidPnTargetId, e)
-                )?;
-
                 let pinned_target_mode_info = target_mode_set.acquire_pinned_mode_info_autorelease().inspect_err(|e|
                     error!("{}: failed to acquire pinned mode info: {:?}", function!(), e)
                 )?;
@@ -3485,7 +3491,7 @@ impl Adapter {
 
                     let target_mode_set = vidpn.create_new_target_mode_set_autorelease(path.VidPnTargetId)?;
 
-                    for (i, mode) in output.modes.iter().enumerate() {
+                    for (i, mode) in output.modes.iter().enumerate().filter(|(_, m)| pinned_source_resolution.is_none_or(|s| s == Some((m.width, m.height)))) {
                         let mut mode_info = target_mode_set.create_new_mode_info_autorelease()?;
 
                         mode.fill_video_signal_info(&mut mode_info.VideoSignalInfo);
