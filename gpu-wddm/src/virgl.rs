@@ -21,6 +21,42 @@ pub struct VirglRendererCapsetDrm {
     pub _pad: u32,
 }
 
+#[repr(C, packed)]
+#[derive(Clone, Copy, Debug, FromBytes, Immutable, KnownLayout)]
+pub struct VirglRendererCapsetVenus {
+    pub wire_format_version: u32,
+    pub vk_xml_version: u32,
+    pub vk_ext_command_serialization_spec_version: u32,
+    pub vk_mesa_venus_protocol_spec_version: u32,
+}
+
+#[repr(C, packed)]
+#[derive(Clone, Copy, Debug, FromBytes, Immutable, KnownLayout)]
+pub struct RutabagaCapsetGfxstream {
+    pub protocol_version: u32,
+}
+
+#[repr(C, packed)]
+#[derive(Clone, Copy, Debug, FromBytes, Immutable, KnownLayout)]
+pub struct CrossDomainCapabilities {
+    pub version: u32,
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct VkVersion(pub u32);
+
+impl fmt::Debug for VkVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let variant = self.0 >> 29;
+        let major = (self.0 >> 22) & 0x7F;
+        let minor = (self.0 >> 12) & 0x3FF;
+        let patch = self.0 & 0xFFF;
+
+        write!(f, "{}.{}.{}.{}", variant, major, minor, patch)
+    }
+}
+
 pub const VIRGL_FORMAT_NONE: u32 = 0;
 pub const VIRGL_FORMAT_B8G8R8A8_UNORM: u32 = 1;
 pub const VIRGL_FORMAT_B8G8R8X8_UNORM: u32 = 2;

@@ -1000,6 +1000,66 @@ impl ConfigurationAccess for DxgkInterface {
     }
 }
 
+#[derive(Clone)]
+enum CapsetVersionInfo {
+    None,
+    Virgl {
+        version: u32,
+    },
+    Gfxstream {
+        version: u32,
+        protocol_version: u32,
+    },
+    Venus {
+        version: u32,
+        wire_format_version: u32,
+        vk_xml_version: crate::virgl::VkVersion,
+        vk_ext_command_serialization_spec_version: u32,
+        vk_mesa_venus_protocol_spec_version: u32,
+    },
+    CrossDomain {
+        version: u32,
+        protocol_version: u32,
+    },
+    Drm {
+        version: u32,
+        wire_format_version: u32,
+        version_major: u32,
+        version_minor: u32,
+        version_patchlevel: u32,
+    },
+}
+
+impl fmt::Display for CapsetVersionInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CapsetVersionInfo::None => f.write_str("None"),
+            CapsetVersionInfo::Virgl { version } => write!(f, "Virgl/v{}", version),
+            CapsetVersionInfo::Gfxstream { version, protocol_version } => {
+                write!(f, "Gfxstream/v{}-proto{}", version, protocol_version)
+            }
+            CapsetVersionInfo::Venus {
+                version,
+                wire_format_version,
+                vk_xml_version,
+                vk_ext_command_serialization_spec_version,
+                vk_mesa_venus_protocol_spec_version,
+            } => write!(f, "Venus/v{}-wire{}-proto{}-vk{:?}-serial{}", version, wire_format_version, vk_mesa_venus_protocol_spec_version, vk_xml_version, vk_ext_command_serialization_spec_version),
+            CapsetVersionInfo::CrossDomain {
+                version,
+                protocol_version,
+            } => write!(f, "CrossDomain/v{}-proto{}", version, protocol_version),
+            CapsetVersionInfo::Drm {
+                version,
+                wire_format_version,
+                version_major,
+                version_minor,
+                version_patchlevel
+            } => write!(f, "Drm/v{}-wire{}-kernel{}.{}.{}", version, wire_format_version, version_major, version_minor, version_patchlevel),
+        }
+    }
+}
+
 struct AdapterState {
     negotiated_features: gpu::Features,
     luid: u64,
@@ -1007,7 +1067,7 @@ struct AdapterState {
     is_vga: bool,
     is_msi: bool,
     supported_capsets: CapsetMask,
-    capset_info: [(CapsetInfo, Option<Box<[u8]>>); 64],
+    capset_info: [(CapsetVersionInfo, Option<Box<[u8]>>); 64],
 
     max_simultaneously_running_commands: [AtomicU32; Engine::TOTAL_COUNT as usize],
 
@@ -1086,6 +1146,10 @@ impl<const N: usize> Utf16BufferWriter<N> {
             buf: [0; N],
             pos: 0,
         }
+    }
+
+    pub fn as_slice(&self) -> &[WCHAR] {
+        &self.buf[0..self.pos+1]
     }
 }
 
@@ -1250,6 +1314,100 @@ impl Engine {
     }
 }
 
+macro_rules! write_registry_string {
+    ($key:expr, $name:expr, $fmt:literal $(, $arg:expr)* $(,)?) => {{
+        use ::core::fmt::Write as _;
+
+        let mut name_writer = Utf16BufferWriter::<128>::new();
+        let mut data_writer = Utf16BufferWriter::<256>::new();
+
+        let _ = write!(name_writer, "{}", $name);
+        let _ = write!(data_writer, $fmt $(, $arg)*);
+
+        $key.set_value_string(name_writer.as_slice(), data_writer.as_slice())
+    }};
+}
+
+struct AdapterStringFormatter(pub CapsetMask, pub DrmContext);
+
+impl fmt::Display for AdapterStringFormatter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+
+        macro_rules! write_flag {
+            ($id:expr) => {
+                if self.0.contains($id.into()) {
+                    if !first {
+                        write!(f, " | ")?;
+                    }
+                    first = false;
+                    write!(f, "{:?}", $id)?;
+                }
+            };
+            ($id:expr, $extra:expr) => {
+                if self.0.contains($id.into()) {
+                    if !first {
+                        write!(f, " | ")?;
+                    }
+                    first = false;
+                    write!(f, "{:?}/{:?}", $id, $extra)?;
+                }
+            };
+        }
+
+        // Only report virgl if virgl2 is not supported, no point in printing both
+        if !self.0.contains(CapsetMask::VIRGL2) {
+            write_flag!(CapsetId::Virgl);
+        }
+
+        write_flag!(CapsetId::Virgl2);
+        write_flag!(CapsetId::Gfxstream);
+        write_flag!(CapsetId::Venus);
+        write_flag!(CapsetId::CrossDomain);
+        write_flag!(CapsetId::Drm, self.1);
+
+        // shut up rustc
+        let _ = first;
+
+        Ok(())
+    }
+}
+
+struct BiosStringFormatter(pub CapsetMask, pub [CapsetVersionInfo; 64]);
+impl fmt::Display for BiosStringFormatter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+
+        macro_rules! write_flag {
+            ($id:expr) => {
+                if self.0.contains($id.into()) {
+                    if !first {
+                        write!(f, " | ")?;
+                    }
+                    first = false;
+                    write!(f, "{}", self.1[$id as usize])?;
+                }
+            };
+        }
+
+        // Only report virgl if virgl2 is not supported, no point in printing both
+        if !self.0.contains(CapsetMask::VIRGL2) {
+            write_flag!(CapsetId::Virgl);
+        }
+
+        write_flag!(CapsetId::Virgl2);
+        write_flag!(CapsetId::Gfxstream);
+        write_flag!(CapsetId::Venus);
+        write_flag!(CapsetId::CrossDomain);
+        write_flag!(CapsetId::Drm);
+
+        // shut up rustc
+        let _ = first;
+
+        Ok(())
+    }
+}
+
 impl Adapter {
     pub const WDDM_VERSION: DXGK_WDDMVERSION = DXGK_WDDMVERSION::DXGKDDI_WDDMv2_9;
 
@@ -1366,7 +1524,6 @@ impl Adapter {
     pub fn start(&mut self, start_info: &DXGK_START_INFO, interface: DXGKRNL_INTERFACE) -> Result<u8, NtStatus> {
         trace!("{}", function!());
 
-        // TODO: write registry info
 
         //info!("Num dma queue entries = {}, luid = ({}, {})", start_info.RequiredDmaQueueEntry, start_info.AdapterLuid.LowPart, start_info.AdapterLuid.HighPart);
 
@@ -1458,7 +1615,7 @@ impl Adapter {
             is_msi,
             negotiated_features,
             supported_capsets: CapsetMask::default(),
-            capset_info <- init_array_from_fn(|_| (CapsetInfo::default(), None)),
+            capset_info <- init_array_from_fn(|_| (CapsetVersionInfo::None, None)),
             queue_handler <- QueueHandler::new(pci_transport, pci_root.configuration_access, *negotiated_features, shmem),
             max_simultaneously_running_commands <- init_array_from_fn(|_| AtomicU32::new(0)),
             system_display_info: None,
@@ -1479,10 +1636,94 @@ impl Adapter {
             state.capset_info[i] = if capset_info.size > 0 && let Ok(capset_id) = CapsetId::try_from(i as u32) {
                 // TODO: should an error be fatal here?
                 let data = chan.get_capset(capset_id, &capset_info)?;
+
+                let capset_info = match capset_id {
+                    CapsetId::Virgl | CapsetId::Virgl2 => {
+                        CapsetVersionInfo::Virgl {
+                            version: capset_info.version,
+                        }
+                    },
+                    CapsetId::Gfxstream => {
+                        match crate::virgl::RutabagaCapsetGfxstream::ref_from_prefix(&data) {
+                            Ok((data, suffix)) => {
+                                CapsetVersionInfo::Gfxstream {
+                                    version: capset_info.version,
+                                    protocol_version: data.protocol_version,
+                                }
+                            },
+                            Err(e) => {
+                                error!("{}: failed to parse RutabagaCapsetGfxstream: {:?}", function!(), e);
+                                CapsetVersionInfo::None
+                            },
+                        }
+                    }
+                    CapsetId::Venus => {
+                        match crate::virgl::VirglRendererCapsetVenus::ref_from_prefix(&data) {
+                            Ok((data, suffix)) => {
+                                CapsetVersionInfo::Venus {
+                                    version: capset_info.version,
+                                    wire_format_version: data.wire_format_version,
+                                    vk_xml_version: crate::virgl::VkVersion(data.vk_xml_version),
+                                    vk_ext_command_serialization_spec_version: data.vk_ext_command_serialization_spec_version,
+                                    vk_mesa_venus_protocol_spec_version: data.vk_mesa_venus_protocol_spec_version,
+                                }
+                            },
+                            Err(e) => {
+                                error!("{}: failed to parse VirglRendererCapsetVenus: {:?}", function!(), e);
+                                CapsetVersionInfo::None
+                            },
+                        }
+                    },
+                    CapsetId::CrossDomain => {
+                        match crate::virgl::CrossDomainCapabilities::ref_from_prefix(&data) {
+                            Ok((data, suffix)) => {
+                                CapsetVersionInfo::CrossDomain {
+                                    version: capset_info.version,
+                                    protocol_version: data.version,
+                                }
+                            },
+                            Err(e) => {
+                                error!("{}: failed to parse CrossDomainCapabilities: {:?}", function!(), e);
+                                CapsetVersionInfo::None
+                            },
+                        }
+                    },
+                    CapsetId::Drm => {
+                        match crate::virgl::VirglRendererCapsetDrm::ref_from_prefix(&data) {
+                            Ok((data, suffix)) => {
+                                CapsetVersionInfo::Drm {
+                                    version: capset_info.version,
+                                    wire_format_version: data.wire_format_version,
+                                    version_major: data.version_major,
+                                    version_minor: data.version_minor,
+                                    version_patchlevel: data.version_patchlevel,
+                                }
+                            },
+                            Err(e) => {
+                                error!("{}: failed to parse VirglRendererCapsetDrm: {:?}", function!(), e);
+                                CapsetVersionInfo::None
+                            },
+                        }
+                    },
+                };
+
                 (capset_info, Some(data))
             } else {
-                (capset_info, None)
+                if capset_info.size > 0 {
+                    warn!("{}: unknown capset {}", function!(), i);
+                }
+
+                (CapsetVersionInfo::None, None)
             };
+        }
+
+        {
+            let capset_versions = state.capset_info.clone().map(|info| info.0);
+            let registry_key = wdk::wdm::DeviceRegKey::open(self.device.cast().as_ptr(), PLUGPLAY_REGKEY_DRIVER, KEY_SET_VALUE)?;
+            write_registry_string!(registry_key, "HardwareInformation.ChipType", "QEMU VirtIO GPU")?;
+            write_registry_string!(registry_key, "HardwareInformation.DacType", "N/A")?;
+            write_registry_string!(registry_key, "HardwareInformation.AdapterString", "VirtIO GPU ({})", AdapterStringFormatter(state.supported_capsets, state.get_drm_context_type()))?;
+            write_registry_string!(registry_key, "HardwareInformation.BiosString", "{}", BiosStringFormatter(state.supported_capsets, capset_versions))?;
         }
 
         let display_modes = chan.get_display_info()?;
