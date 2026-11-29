@@ -1230,7 +1230,7 @@ impl Into<u32> for Engine {
 }
 
 impl Engine {
-    pub const OTHER_COUNT: u32 = ENGINE_OTHER_END - ENGINE_OTHER_START;
+    pub const OTHER_COUNT: u32 = ENGINE_OTHER_END - ENGINE_OTHER_START + 1;
     pub const TOTAL_COUNT: u32 = ENGINE_OTHER_START + Engine::OTHER_COUNT;
 
     pub fn try_from_node_ordinal(ordinal: u32) -> Option<Self> {
