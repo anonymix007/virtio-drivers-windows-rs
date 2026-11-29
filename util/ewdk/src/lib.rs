@@ -23,7 +23,8 @@ impl EwdkConfig {
     }
 
     pub fn win_sdk_dir(&self, vfs: bool) -> &str {
-        if vfs {
+        // Without an overlay there is nothing to map the kit to.
+        if vfs && !self.vfs_overlay.is_empty() {
             "/winsys/sdk"
         } else {
             &self.win_sdk_dir
@@ -81,14 +82,29 @@ pub fn ewdk() -> EwdkConfig {
 
     assert!(target.contains("-windows-msvc"));
 
-    let lines: Vec<_> = Command::new("bash")
-        .args(["-c", "source ../ewdk.env; source ../../ewdk.env; echo $VCTOOLSDIR; echo $WINSDKDIR; echo $WINSDKVER; echo $VFSOVERLAY"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .and_then(|stdout| Some(stdout.split("\n").map(String::from).filter(|s| !s.is_empty()).collect()))
-        .unwrap();
+    // On Windows the kit is where it was installed, its file system does not
+    // care about case and there is no bash to read ewdk.env with: the build
+    // gives the same settings in the environment, and no overlay.
+    for name in ["VCTOOLSDIR", "WINSDKDIR", "WINSDKVER", "VFSOVERLAY"] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    let lines: Vec<String> = match (env::var("WINSDKDIR"), env::var("WINSDKVER")) {
+        (Ok(win_sdk_dir), Ok(win_sdk_version)) => vec![
+            env::var("VCTOOLSDIR").unwrap_or_default(),
+            win_sdk_dir,
+            win_sdk_version,
+            env::var("VFSOVERLAY").unwrap_or_default(),
+        ],
+        _ => Command::new("bash")
+            .args(["-c", "source ../ewdk.env; source ../../ewdk.env; echo $VCTOOLSDIR; echo $WINSDKDIR; echo $WINSDKVER; echo $VFSOVERLAY"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            // One line per variable, empty ones kept: VFSOVERLAY may be empty.
+            .and_then(|stdout| Some(stdout.lines().map(String::from).collect()))
+            .unwrap(),
+    };
 
     let vc_tools_dir = lines.get(0).unwrap();
     let win_sdk_dir = lines.get(1).unwrap();
@@ -138,8 +154,10 @@ pub fn ewdk_cc() -> cc::Build {
         .flag(format!("-D{}", kernel_arch_define))
         .flag(format!("-I{}", shared_include_dir))
         .flag(format!("-I{}", kernel_include_dir))
-        .flag(format!("-I{}/crt", kernel_include_dir))
-        .flag(format!("-vfsoverlay{}", &ewdk_config.vfs_overlay));
+        .flag(format!("-I{}/crt", kernel_include_dir));
+    if !ewdk_config.vfs_overlay.is_empty() {
+        build.flag(format!("-vfsoverlay{}", &ewdk_config.vfs_overlay));
+    }
 
     build
 }
@@ -152,9 +170,12 @@ pub fn ewdk_bindgen() -> bindgen::Builder {
     let shared_include_dir = ewdk_config.shared_include_path(true);
     let kernel_arch_define = ewdk_config.kernel_arch_define();
 
-    //let mut bindgen = bindgen::Builder::default();
+    let mut bindgen = bindgen::Builder::default();
+    if !ewdk_config.vfs_overlay.is_empty() {
+        bindgen = bindgen.clang_arg(format!("-vfsoverlay{}", &ewdk_config.vfs_overlay));
+    }
 
-    bindgen::Builder::default()
+    bindgen
         .clang_arg("-Wno-nonportable-include-path")
         .clang_arg("-Wno-ignored-attributes")
         .clang_arg("-Wno-ignored-pragma-intrinsic")
@@ -173,6 +194,5 @@ pub fn ewdk_bindgen() -> bindgen::Builder {
         .clang_arg(format!("-I{}", wdf_include_dir))
         //.clang_arg(format!("-I{}", user_include_dir))
         .clang_arg(format!("-I{}/crt", kernel_include_dir))
-        .clang_arg(format!("-vfsoverlay{}", &ewdk_config.vfs_overlay))
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
 }
