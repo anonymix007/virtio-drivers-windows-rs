@@ -5,4 +5,3 @@
 #include <intrin.h>
 #include <wtypes.h>
 #include <wdm.h>
-#include <usermode_accessors.h>
