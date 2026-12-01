@@ -89,6 +89,50 @@ impl DXGK_VIDMMCAPS {
     }
 }
 
+impl DXGK_DISPLAY_DRIVERCAPS_EXTENSION {
+    #[inline]
+    pub fn set_SecureDisplaySupport(&mut self, val: bool) {
+        unsafe {
+            self.__bindgen_anon_1.__bindgen_anon_1.set_SecureDisplaySupport(val as _);
+        }
+    }
+
+    #[inline]
+    pub fn set_VirtualModeSupport(&mut self, val: bool) {
+        unsafe {
+            self.__bindgen_anon_1.__bindgen_anon_1.set_VirtualModeSupport(val as _);
+        }
+    }
+
+    #[inline]
+    pub fn set_HdrFP16ScanoutSupport(&mut self, val: bool) {
+        unsafe {
+            self.__bindgen_anon_1.__bindgen_anon_1.set_HdrFP16ScanoutSupport(val as _);
+        }
+    }
+
+    #[inline]
+    pub fn set_HdrARGB10ScanoutSupport(&mut self, val: bool) {
+        unsafe {
+            self.__bindgen_anon_1.__bindgen_anon_1.set_HdrARGB10ScanoutSupport(val as _);
+        }
+    }
+
+    #[inline]
+    pub fn set_Hdr10MetadataSupport(&mut self, val: bool) {
+        unsafe {
+            self.__bindgen_anon_1.__bindgen_anon_1.set_Hdr10MetadataSupport(val as _);
+        }
+    }
+
+    #[inline]
+    pub fn set_VirtualRefreshRateSupport(&mut self, val: bool) {
+        unsafe {
+            self.__bindgen_anon_1.__bindgen_anon_1.set_VirtualRefreshRateSupport(val as _);
+        }
+    }
+}
+
 impl DXGK_SEGMENTFLAGS {
     #[inline]
     pub fn set_Aperture(&mut self, val: bool) {
