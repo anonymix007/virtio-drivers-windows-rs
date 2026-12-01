@@ -1778,36 +1778,31 @@ impl Adapter {
         //    });
         //}
 
-        // DEBUG => false
-        //if false {
-        if true {
-        let flip_timer = FlipTimer::try_new(FlipTimerContext {
-            addrs,
-            num_scanouts,
-            flipq,
-            vsync_enabled,
-            vsync_timestamp: AtomicI64::new(0),
-            chan,
-        }).inspect_err(|e|
-            error!("{}: failed to create flip timer: {:?}", function!(), e)
-        )?;
+        if cfg!(feature = "display") {
+            let flip_timer = FlipTimer::try_new(FlipTimerContext {
+                addrs,
+                num_scanouts,
+                flipq,
+                vsync_enabled,
+                vsync_timestamp: AtomicI64::new(0),
+                chan,
+            }).inspect_err(|e|
+                error!("{}: failed to create flip timer: {:?}", function!(), e)
+            )?;
 
-        flip_timer.start().inspect_err(|e|
-            error!("{}: failed to start flip timer: {:?}", function!(), e)
-        )?;
+            flip_timer.start().inspect_err(|e|
+                error!("{}: failed to start flip timer: {:?}", function!(), e)
+            )?;
 
-        self.flip_timer = Some(flip_timer);
+            self.flip_timer = Some(flip_timer);
 
-        if is_vga {
-            state.system_display_info = Some(state.queue_handler.dxgk_interface().acquire_post_display_ownership()?);
-        }
+            if is_vga {
+                state.system_display_info = Some(state.queue_handler.dxgk_interface().acquire_post_display_ownership()?);
+            }
 
-        //Err(NtStatus(STATUS::UNSUCCESSFUL))
-
-        Ok(num_scanouts)
-
+            Ok(num_scanouts)
         } else {
-        Ok(0)
+            Ok(0)
         }
     }
 

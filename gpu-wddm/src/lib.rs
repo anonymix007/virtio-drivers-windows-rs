@@ -158,6 +158,8 @@ pub unsafe extern "C" fn driver_entry(
 
     warn!("starting VirtIO GPU {BUILD_VERSION} ({BUILD_DATE})");
 
+    // TODO: display-only when #[cfg(all(feature = "display", not(feature = "render")))]
+
     let mut initial_data : DRIVER_INITIALIZATION_DATA = unsafe { zeroed() };
     initial_data.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_9;
 

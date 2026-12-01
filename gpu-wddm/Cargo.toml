@@ -37,3 +37,10 @@ itertools.workspace = true
 
 [build-dependencies]
 chrono.workspace = true
+
+[features]
+default = ["full"]
+full = ["render", "display"]
+render = []
+display = []
+# TODO: compute
