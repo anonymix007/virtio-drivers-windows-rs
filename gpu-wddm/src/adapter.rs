@@ -1523,10 +1523,6 @@ impl Adapter {
 
     pub fn start(&mut self, start_info: &DXGK_START_INFO, interface: DXGKRNL_INTERFACE) -> Result<u8, NtStatus> {
         trace!("{}", function!());
-
-
-        //info!("Num dma queue entries = {}, luid = ({}, {})", start_info.RequiredDmaQueueEntry, start_info.AdapterLuid.LowPart, start_info.AdapterLuid.HighPart);
-
         let device_function = self.get_pci_bus_info()?;
 
         let interface = DxgkInterface {
@@ -1585,24 +1581,13 @@ impl Adapter {
             return Err(NtStatus(STATUS::UNSUCCESSFUL));
         };
 
-        //info!("device type: {:?}", pci_transport.device_type());
-        //info!("shared memory: {:?}", shmem);
-        //info!("max control queue size: {:?}", pci_transport.max_queue_size(0));
-        //info!("max cursor queue size: {:?}", pci_transport.max_queue_size(1));
-        //
-        //info!("size_of::<VirtQueue<DxgkInterface, 256>>(): {}", size_of::<VirtQueue<DxgkInterface, 256>>());
-
         let negotiated_features = pci_transport.begin_init(SUPPORTED_FEATURES);
 
         let events_read = map_virtio_error!(read_config!(pci_transport, gpu::Config, events_read))?;
         let num_scanouts = map_virtio_error!(read_config!(pci_transport, gpu::Config, num_scanouts))? as u8;
         let num_capsets = map_virtio_error!(read_config!(pci_transport, gpu::Config, num_capsets))?;
-        //info!("events_read: {}, num_scanouts: {}, num_capsets: {}", events_read, num_scanouts, num_capsets);
 
-        //info!("negotiated features: {:?}", negotiated_features);
-        //
-        //info!("left stack size: {}", io_get_remaining_stack_size());
-
+        // TODO: non-vga doesn't seem to allow changing resolution in settings for whatever reason
         let is_vga = pci_common.SubClass as u32 == PCI_SUBCLASS_VID_VGA_CTLR;
         let is_msi = (interrupt_flags as u32 & CM_RESOURCE_INTERRUPT_MESSAGE) != 0;
 
@@ -1894,7 +1879,6 @@ impl Adapter {
 
                 if !segment_info.pSegmentDescriptor.is_null() {
                     segment_info.PagingBufferPrivateDataSize = 8192;
-                    //segment_info.PagingBufferSegmentId = 1;
                     segment_info.PagingBufferSegmentId = 0;
                     segment_info.PagingBufferSize = PAGING_DMA_BUFFER_SIZE;
 
@@ -1909,39 +1893,6 @@ impl Adapter {
                     for segment in MemorySegment::SEGMENTS {
                         segment.fill_desc3(shmem_start, shmem_len, &mut descriptors[segment.index() as usize]);
                     }
-
-                    /*
-                    let desc_3d = &mut descriptors[SEGMENT_ID_3D as usize - 1];
-                    desc_3d.BaseAddress.QuadPart = APERTURE_SEGMENT_GPU_PADDR as _;
-                    desc_3d.Size = 1024 * 1024 * 1024;
-                    desc_3d.CommitLimit = 1024 * 1024 * 1024;
-                    desc_3d.Flags.set_Aperture(true);
-                    desc_3d.Flags.set_CacheCoherent(true);
-                    desc_3d.Flags.set_DirectFlip(true);
-
-                    let (shmem_start, shmem_len) = state.queue_handler.get_shmem_slice();
-
-                    let desc_blob_mappable = &mut descriptors[SEGMENT_ID_BLOB_MAPPABLE as usize - 1];
-                    desc_blob_mappable.BaseAddress.QuadPart = BLOB_MAP_SEGMENT_GPU_PADDR as _;
-                    desc_blob_mappable.Size = shmem_len;
-                    desc_blob_mappable.CommitLimit = shmem_len;
-                    desc_blob_mappable.CpuTranslatedAddress.QuadPart = shmem_start as _;
-                    desc_blob_mappable.Flags.set_CacheCoherent(true);
-                    desc_blob_mappable.Flags.set_CpuVisible(true);
-                    desc_blob_mappable.Flags.set_DirectFlip(true);
-
-                    let desc_blob_host3d = &mut descriptors[SEGMENT_ID_BLOB_HOST3D as usize - 1];
-                    desc_blob_host3d.BaseAddress.QuadPart = BLOB_SHARE_SEGMENT_GPU_PADDR as _;
-                    desc_blob_host3d.Size = 16 * 1024 * 1024 * 1024;
-                    desc_blob_host3d.CommitLimit = 16 * 1024 * 1024 * 1024;
-                    desc_blob_host3d.Flags.set_CacheCoherent(true);
-                    desc_blob_host3d.Flags.set_DirectFlip(true);
-                    // FIXME: this isn't really a CpuVisible segment, but allocating from it fails otherwise.
-                    // Apparently, VirtualBox authors encountered the same problem:
-                    // https://github.com/VirtualBox/virtualbox/blob/499d5a317f23448903c7662a38baf957de37ddf4/src/VBox/Additions/win/Graphics/Video/mp/wddm/VBoxMPWddm.cpp#L2339
-                    desc_blob_host3d.Flags.set_CpuVisible(true);
-                    */
-
                 }
 
                 Ok(())
@@ -1960,13 +1911,8 @@ impl Adapter {
                     assert!(size_of::<DXGK_SEGMENTDESCRIPTOR4>() <= segment_info.SegmentDescriptorStride as usize);
 
                     segment_info.PagingBufferPrivateDataSize = 8192;
-                    //segment_info.PagingBufferSegmentId = 1;
                     segment_info.PagingBufferSegmentId = 0;
                     segment_info.PagingBufferSize = PAGING_DMA_BUFFER_SIZE;
-
-                    //let desc_3d            = unsafe { &mut *(segment_info.pSegmentDescriptor.offset((segment_info.SegmentDescriptorStride * (SEGMENT_ID_3D as u64 - 1)) as isize) as *mut DXGK_SEGMENTDESCRIPTOR4) };
-                    //let desc_blob_mappable = unsafe { &mut *(segment_info.pSegmentDescriptor.offset((segment_info.SegmentDescriptorStride * (SEGMENT_ID_BLOB_MAPPABLE as u64 - 1)) as isize) as *mut DXGK_SEGMENTDESCRIPTOR4) };
-                    //let desc_blob_host3d   = unsafe { &mut *(segment_info.pSegmentDescriptor.offset((segment_info.SegmentDescriptorStride * (SEGMENT_ID_BLOB_HOST3D as u64 - 1)) as isize) as *mut DXGK_SEGMENTDESCRIPTOR4) };
 
                     let (shmem_start, shmem_len) = state.queue_handler.chan.get_shmem_slice();
 
@@ -2188,38 +2134,6 @@ impl Adapter {
                 Ok(())
             },
 
-            /*
-            ESCAPE_RESOURCE_ATTACH_TAG => {
-                let res_atta = check_buffer_size!(escape.pPrivateDriverData, escape.PrivateDriverDataSize, ResourceAttachContext)?;
-
-                let Some(device) = <Device as TaggedExt>::from_arc_handle_clone(escape.hDevice) else {
-                    return Err(NtStatus(STATUS::INVALID_PARAMETER));
-                };
-
-                if let Some(alloc) = state.queue_handler.dxgk_interface().allocation_from_handle(res_atta.handle) {
-                    warn!("{}: resource_attach: alloc: ({}, {:?}), device {:?}", function!(), alloc.id().unwrap(), if alloc.is_3d() {"3D"} else {"BLOB"}, device);
-                    return Ok(())
-                }
-
-                let res = state.queue_handler.dxgk_interface().resource_from_handle(res_atta.handle).ok_or(STATUS::INVALID_HANDLE)?;
-
-                res.attach_to_device(device)
-            },
-            */
-
-            /*
-            ESCAPE_BLOB_INFO_SET_TAG => {
-                let blob_set = check_buffer_size!(escape.pPrivateDriverData, escape.PrivateDriverDataSize, BlobInfoSet)?;
-                trace!("{}: blob set info: {:?}", function!(), blob_set);
-                let alloc = state.queue_handler.dxgk_interface().allocation_from_handle(blob_set.handle).ok_or(STATUS::INVALID_HANDLE)?;
-                alloc.set_blob_info(blob_set.blob_info).ok_or(STATUS::INVALID_HANDLE).inspect_err(|_|
-                    error!("{}: cannot set blob info for 3d resource: {:?}", function!(), alloc)
-                )?;
-
-                Ok(())
-            },
-            */
-
             ESCAPE_BLOB_MAP_TAG => {
                 trace!("{}: map blob", function!());
                 let blob_map = check_buffer_size!(escape.pPrivateDriverData, escape.PrivateDriverDataSize, BlobMap)?;
@@ -2384,14 +2298,6 @@ impl Adapter {
             true
         }
     }
-
-    pub fn is_vga(&self) -> bool {
-        self.state.as_ref().and_then(|s| Some(s.is_vga)).unwrap_or(false)
-    }
-
-    //pub fn capsets(&self) -> CapsetMask {
-    //    self.state.as_ref().and_then(|s| Some(s.supported_capsets)).unwrap_or(CapsetMask::empty())
-    //}
 
     pub fn kick_queue_handler(&self) {
         let Ok(state) = check_state!(self) else {
@@ -3222,7 +3128,6 @@ impl Adapter {
 
         let mode_interface = MonitorSourceModeSetInterface::new(recommend_monitor_modes.hMonitorSourceModeSet, recommend_monitor_modes.pMonitorSourceModeSetInterface);
         for (i, mode) in modes.enumerate() {
-            //let mode_info = mode_interface.create_new_mode_info().inspect_err(|e| error!("{}: failed to create mode info: {:?}", function!(), e))?;
             let mut mode_info = mode_interface.create_new_mode_info_autorelease().inspect_err(|e| error!("{}: failed to create mode info: {:?}", function!(), e))?;
 
             mode.fill_video_signal_info(&mut mode_info.VideoSignalInfo);
@@ -3240,7 +3145,6 @@ impl Adapter {
             };
 
             mode_interface.add_mode_autorelease(mode_info)?;
-            //mode_interface.add_mode(mode_info)?;
         }
 
         Ok(())
@@ -3371,20 +3275,10 @@ impl Adapter {
         let targets = self.targets_for_source(source)?;
 
         for &scanout in targets {
-            //state.outputs[scanout as usize].as_ref().unwrap().
-            //assert!(state.outputs[scanout as usize].is_some());
-            //self.flip_timer.as_ref().unwrap().inner.addrs[scanout as usize].store(addr, Ordering::Release);
-            // We cannot "program scanout registers" here, so queue scanouts and perform that in DPC
-            //let _ = VidPnOutput::scanout(scanout, &state.queue_handler.chan, alloc, addr).inspect_err(|e|
-            //    error!("{}: failed to queue scanout: {:?}", function!(), e)
-            //);
-
             if let Some((dropped_addr, dropped_alloc)) = state.outputs[scanout as usize].as_ref().unwrap().flipq.force_push((alloc.clone(), addr)) {
                 warn!("{}: dropped scanout: {:?}", function!(), dropped_alloc);
             }
         }
-
-        //state.queue_handler.chan.queue_scanout();
 
         Ok(())
     }
@@ -3571,9 +3465,6 @@ impl Adapter {
                             D3DKMDT_MODE_PREFERENCE::D3DKMDT_MP_NOTPREFERRED
                         };
 
-                        //mode_info.Preference = preference;
-
-
                         unsafe {
                             mode_info.__bindgen_anon_1.WireFormatAndPreference.set_Preference(preference);
                             mode_info.__bindgen_anon_1.WireFormatAndPreference.set_Rgb(D3DKMDT_BITS_PER_COMPONENT_08);
@@ -3628,12 +3519,6 @@ impl Adapter {
                     error!("{}: failed to update path info: {:?}", function!(), e)
                 )?;
             }
-
-            // //path_guard = topology.acquire_next_path_info_autorelease(path)?;
-            // let next_guard = topology.acquire_next_path_info_autorelease(path)?;
-            // // Now drop current_guard (it goes out of scope at the end of the iteration)
-            // // Then set path_guard to next_guard for the next loop
-            // path_guard = next_guard;
         }
         Ok(())
     }

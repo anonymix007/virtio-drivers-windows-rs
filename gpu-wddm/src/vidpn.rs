@@ -1690,6 +1690,8 @@ impl VidPnOutput {
             },
         };
 
+        // TODO: it should be enough to flush each resource once, but it only
+        // matters when monitors are duplicated which isn't a common use case
         chan.resource_flush_and_vsync(res_id, rect, scanout, addr)
     }
 }
