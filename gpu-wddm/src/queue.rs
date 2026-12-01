@@ -269,7 +269,7 @@ impl<const MAX_INLINE: usize> Into<Callback<MAX_INLINE>> for SubmitCommandCallba
             SubmitCommandCallback::DmaCompleted(engine, fence) => Callback::DmaCompleted(engine, fence),
             SubmitCommandCallback::DmaCompletedWithAllocations(engine, fence, allocs) => Callback::DmaCompletedWithAllocations(engine, fence, allocs),
             SubmitCommandCallback::DmaCompletedBatched(engine, fence, batch) => Callback::DmaCompletedBatched(engine, fence, batch),
-            SubmitCommandCallback::DmaCompletedHwQueue(hw_queue, fence) => Callback::DmaCompletedHwQueue(hw_queue, fence),
+            SubmitCommandCallback::DmaCompletedHwQueue(hw_queue, fence) => Callback::DmaCompletedHwQueue(Arc::downgrade(&hw_queue), fence),
         }
     }
 }
@@ -295,7 +295,7 @@ enum Callback<const MAX_INLINE: usize> {
     DmaCompleted(Engine, u32),
     DmaCompletedWithAllocations(Engine, u32, AllocationsBatch),
     DmaCompletedBatched(Engine, u32, Arc<AllocationsBatch>),
-    DmaCompletedHwQueue(Arc<HwQueue>, u64),
+    DmaCompletedHwQueue(Weak<HwQueue>, u64),
     VSyncCompleted(u32, u64),
     //AsyncCallback(dyn FnOnce() -> ()),
     // Async(...),
@@ -1057,7 +1057,11 @@ impl<const Q: u16, const SIZE: usize, const IN: usize, const OUT: usize> Queue<Q
             },
 
             Callback::DmaCompletedHwQueue(hw_queue, fence) => {
-                chan.data.notify_hw_queue(hw_queue, fence);
+                if let Some(hw_queue) = hw_queue.upgrade() {
+                    chan.data.notify_hw_queue(hw_queue, fence);
+                } else {
+                    warn!("{}: hw queue {:?} is already destroyed", function!(), hw_queue.as_ptr());
+                }
 
                 self.mark_free(i);
             },

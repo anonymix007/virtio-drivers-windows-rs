@@ -1811,7 +1811,22 @@ unsafe extern "C" fn destroy_hw_queue(hw_queue: HANDLE) -> NTSTATUS {
         return STATUS::INVALID_PARAMETER.to_u32();
     }
 
-    unsafe { drop(Arc::from_raw(hw_queue as *mut HwQueue)); }
+    let mut hw_queue = unsafe { Arc::from_raw(hw_queue as *mut HwQueue) };
+
+    let mut i = 0usize;
+    loop {
+        hw_queue = if let Err(hw_queue) = Arc::try_unwrap(hw_queue) {
+            hw_queue
+        } else {
+            break
+        };
+
+        i += 1;
+        if i.is_multiple_of(1024) {
+            warn!("{}: trying to destroy hw queue {:?} iter {} (strong count {}, weak count {})", function!(), hw_queue, i, Arc::strong_count(&hw_queue), Arc::weak_count(&hw_queue));
+        }
+        core::hint::spin_loop();
+    }
 
     STATUS::SUCCESS.to_u32()
 }
