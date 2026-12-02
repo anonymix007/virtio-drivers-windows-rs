@@ -1192,6 +1192,28 @@ impl fmt::Debug for DXGK_MULTIPLANE_OVERLAY_PLANE {
     }
 }
 
+impl fmt::Debug for DXGK_MULTIPLANE_OVERLAY_PLANE2 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OVERLAY_PLANE")
+            .field("LayerIndex", &self.LayerIndex)
+            .field("Enabled", &{ self.Enabled != 0 })
+            .field("AllocationSegment", &self.AllocationSegment)
+            .field("AllocationAddress", &self.AllocationAddress)
+            .field("hAllocation", &self.hAllocation)
+            .finish()
+    }
+}
+
+impl fmt::Debug for DXGK_MULTIPLANE_OVERLAY_PLANE3 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OVERLAY_PLANE")
+            .field("PresentId", &self.PresentId)
+            .field("LayerIndex", &self.LayerIndex)
+            .field("ContextCount", &self.ContextCount)
+            .finish()
+    }
+}
+
 impl fmt::Debug for DXGK_MULTIPLANE_OVERLAY_ATTRIBUTES {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OVERLAY_ATTRIBUTES")
@@ -1202,6 +1224,163 @@ impl fmt::Debug for DXGK_MULTIPLANE_OVERLAY_ATTRIBUTES {
             .field("Rotation", &self.Rotation)
             .field("Blend", &self.Blend)
             .finish()
+    }
+}
+
+impl DXGK_PLANE_SPECIFIC_INPUT_FLAGS {
+    #[inline]
+    pub fn Enabled(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.Enabled() != 0 }
+    }
+
+    #[inline]
+    pub fn FlipImmediate(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.FlipImmediate() != 0 }
+    }
+
+    #[inline]
+    pub fn FlipOnNextVSync(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.FlipOnNextVSync() != 0 }
+    }
+
+    #[inline]
+    pub fn SharedPrimaryTransition(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.SharedPrimaryTransition() != 0 }
+    }
+
+    #[inline]
+    pub fn IndependentFlipExclusive(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.IndependentFlipExclusive() != 0 }
+    }
+
+    #[inline]
+    pub fn FlipImmediateNoTearing(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.FlipImmediateNoTearing() != 0 }
+    }
+}
+
+impl fmt::Debug for DXGK_PLANE_SPECIFIC_INPUT_FLAGS {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+
+        macro_rules! write_flag {
+            ($name:expr, $cond:expr) => {
+                if $cond {
+                    if !first {
+                        write!(f, " | ")?;
+                    }
+                    first = false;
+                    write!(f, "{}", $name)?;
+                }
+            };
+        }
+
+        write_flag!("Enabled", self.Enabled());
+        write_flag!("FlipImmediate", self.FlipImmediate());
+        write_flag!("FlipOnNextVSync", self.FlipOnNextVSync());
+        write_flag!("SharedPrimaryTransition", self.SharedPrimaryTransition());
+        write_flag!("IndependentFlipExclusive", self.IndependentFlipExclusive());
+        write_flag!("FlipImmediateNoTearing", self.FlipImmediateNoTearing());
+
+        write!(f, "({:x})", unsafe { self.__bindgen_anon_1.Value })
+    }
+}
+
+impl fmt::Debug for DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY2 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY2")
+            .field("ContextCount", &self.ContextCount)
+            .field("Flags", &self.Flags)
+            .field("VidPnSourceId", &self.VidPnSourceId)
+            .field("PlaneCount", &self.PlaneCount)
+            .finish()
+    }
+}
+
+impl fmt::Debug for DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3")
+            .field("InputFlags", &self.InputFlags)
+            .field("OutputFlags", &self.OutputFlags)
+            .field("VidPnSourceId", &self.VidPnSourceId)
+            .field("PlaneCount", &self.PlaneCount)
+            .finish()
+    }
+}
+
+impl DXGK_SETVIDPNSOURCEADDRESS_INPUT_FLAGS {
+    #[inline]
+    pub fn FlipStereo(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.FlipStereo() != 0 }
+    }
+
+    #[inline]
+    pub fn FlipStereoTemporaryMono(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.FlipStereoTemporaryMono() != 0 }
+    }
+
+    #[inline]
+    pub fn FlipStereoPreferRight(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.FlipStereoPreferRight() != 0 }
+    }
+
+    #[inline]
+    pub fn RetryAtLowerIrql(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.RetryAtLowerIrql() != 0 }
+    }
+}
+
+impl fmt::Debug for DXGK_SETVIDPNSOURCEADDRESS_INPUT_FLAGS {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+
+        macro_rules! write_flag {
+            ($name:expr, $cond:expr) => {
+                if $cond {
+                    if !first {
+                        write!(f, " | ")?;
+                    }
+                    first = false;
+                    write!(f, "{}", $name)?;
+                }
+            };
+        }
+
+        write_flag!("FlipStereo", self.FlipStereo());
+        write_flag!("FlipStereoTemporaryMono", self.FlipStereoTemporaryMono());
+        write_flag!("FlipStereoPreferRight", self.FlipStereoPreferRight());
+        write_flag!("RetryAtLowerIrql", self.RetryAtLowerIrql());
+
+        write!(f, "({:x})", unsafe { self.__bindgen_anon_1.Value })
+    }
+}
+
+impl DXGK_SETVIDPNSOURCEADDRESS_OUTPUT_FLAGS {
+    #[inline]
+    pub fn PrePresentNeeded(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.PrePresentNeeded() != 0 }
+    }
+}
+
+impl fmt::Debug for DXGK_SETVIDPNSOURCEADDRESS_OUTPUT_FLAGS {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+
+        macro_rules! write_flag {
+            ($name:expr, $cond:expr) => {
+                if $cond {
+                    if !first {
+                        write!(f, " | ")?;
+                    }
+                    first = false;
+                    write!(f, "{}", $name)?;
+                }
+            };
+        }
+
+        write_flag!("PrePresentNeeded", self.PrePresentNeeded());
+
+        write!(f, "({:x})", unsafe { self.__bindgen_anon_1.Value })
     }
 }
 
