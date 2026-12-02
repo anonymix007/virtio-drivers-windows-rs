@@ -256,7 +256,7 @@ pub unsafe extern "C" fn driver_entry(
     initial_data.DxgkDdiSetVideoProtectedRegion = Some(set_video_protected_region);
 
     // WDDM2.1
-    //initial_data.DxgkDdiCheckMultiPlaneOverlaySupport3 = Some(check_multi_plane_overlay_support3);
+    //initial_data.DxgkDdiCheckMultiPlaneOverlaySupport3 = Some(check_multiplane_overlay_support3);
     //initial_data.DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3 = Some(set_vidpn_source_address_with_multiplane_overlay3);
     //initial_data.DxgkDdiPostMultiPlaneOverlayPresent = Some(post_multi_plane_overlay_present);
     initial_data.DxgkDdiValidateUpdateAllocationProperty = Some(validate_update_allocation_property);
@@ -1992,18 +1992,30 @@ unsafe extern "C" fn unmap_cpu_host_aperture(adapter: HANDLE, unmap_aperture: *c
 }
 
 unsafe extern "C" fn check_multiplane_overlay_support(adapter: HANDLE, check_multiplane_overlay_support: *mut DXGKARG_CHECKMULTIPLANEOVERLAYSUPPORT) -> NTSTATUS {
-    error!("{}: not implemented", function!());
-    STATUS::NOT_IMPLEMENTED.to_u32()
+    trace!("{}", function!());
+
+    let check_multiplane_overlay_support = check_arg!(mut check_multiplane_overlay_support);
+    check_multiplane_overlay_support.Supported = false as _;
+
+    STATUS::SUCCESS.to_u32()
 }
 
 unsafe extern "C" fn check_multiplane_overlay_support2(adapter: HANDLE, check_multiplane_overlay_support2: *mut DXGKARG_CHECKMULTIPLANEOVERLAYSUPPORT2) -> NTSTATUS {
-    error!("{}: not implemented", function!());
-    STATUS::NOT_IMPLEMENTED.to_u32()
+    trace!("{}", function!());
+
+    let check_multiplane_overlay_support2 = check_arg!(mut check_multiplane_overlay_support2);
+    check_multiplane_overlay_support2.Supported = false as _;
+
+    STATUS::SUCCESS.to_u32()
 }
 
 unsafe extern "C" fn check_multiplane_overlay_support3(adapter: HANDLE, check_multiplane_overlay_support3: *mut DXGKARG_CHECKMULTIPLANEOVERLAYSUPPORT3) -> NTSTATUS {
-    error!("{}: not implemented", function!());
-    STATUS::NOT_IMPLEMENTED.to_u32()
+    trace!("{}", function!());
+
+    let check_multiplane_overlay_support3 = check_arg!(mut check_multiplane_overlay_support3);
+    check_multiplane_overlay_support3.Supported = false as _;
+
+    STATUS::SUCCESS.to_u32()
 }
 
 unsafe extern "C" fn create_process(adapter: HANDLE, create_process: *mut DXGKARG_CREATEPROCESS) -> NTSTATUS {
@@ -2058,12 +2070,54 @@ unsafe extern "C" fn set_vidpn_source_address_with_multiplane_overlay(adapter: H
 }
 
 unsafe extern "C" fn set_vidpn_source_address_with_multiplane_overlay2(adapter: HANDLE, set_vidpn_source_address_with_multiplane_overlay2: *const DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY2) -> NTSTATUS {
-    error!("{}: not implemented", function!());
+    trace!("{}", function!());
+    let set_vidpn_source_address_with_multiplane_overlay2 = check_arg!(set_vidpn_source_address_with_multiplane_overlay2);
+    let planes = slice_from_raw_parts(set_vidpn_source_address_with_multiplane_overlay2.pPlanes, set_vidpn_source_address_with_multiplane_overlay2.PlaneCount as _);
+    let disabling_planes = planes.iter().fold(true, |d, plane| d && plane.Enabled == 0);
+    if disabling_planes {
+        return STATUS::SUCCESS.to_u32()
+    }
+
+    error!("{}: not implemented: {:?}", function!(), set_vidpn_source_address_with_multiplane_overlay2);
+    for plane in planes {
+        error!("{}: plane {:?}", function!(), plane);
+    }
+
     STATUS::NOT_IMPLEMENTED.to_u32()
 }
 
-unsafe extern "C" fn set_vidpn_source_address_with_multiplane_overlay3(adapter: HANDLE, set_vidpn_source_address_with_multiplane_overlay3: *const DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3) -> NTSTATUS {
-    error!("{}: not implemented", function!());
+unsafe extern "C" fn set_vidpn_source_address_with_multiplane_overlay3(adapter: HANDLE, set_vidpn_source_address_with_multiplane_overlay3: *mut DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3) -> NTSTATUS {
+    trace!("{}", function!());
+    let gpu = check_handle!(adapter: Adapter);
+
+    let set_vidpn_source_address_with_multiplane_overlay3 = check_arg!(set_vidpn_source_address_with_multiplane_overlay3);
+    let planes = slice_from_raw_parts(unsafe { transmute::<_, *mut &DXGK_MULTIPLANE_OVERLAY_PLANE3>(set_vidpn_source_address_with_multiplane_overlay3.ppPlanes) }, set_vidpn_source_address_with_multiplane_overlay3.PlaneCount as _);
+    let disabling_planes = planes.iter().fold(true, |d, plane| d && !plane.InputFlags.Enabled());
+    if disabling_planes {
+        return STATUS::SUCCESS.to_u32()
+    }
+
+    // TODO: this is an ugly hack to workaround NULL dereference in dxgkrnl
+    // It really should not expect us to set set_vidpn_source_address_with_multiplane_overlay3
+    if planes.len() == 1 && planes[0].ContextCount == 1 {
+        let context_data = slice_from_raw_parts(unsafe { transmute::<_, *mut &DXGK_PRIMARYCONTEXTDATA>(planes[0].ppContextData) }, planes[0].ContextCount as _)[0];
+        let alloc = check_handle_arc!(context_data.hAllocation: Allocation);
+        let source = set_vidpn_source_address_with_multiplane_overlay3.VidPnSourceId;
+
+        return match gpu.queue_scanout(source, &alloc, 0) {
+            Ok(()) => STATUS::SUCCESS,
+            Err(e) => {
+                error!("{}: failed to queue scanout: {:?}", function!(), e);
+                e.0
+            },
+        }.to_u32();
+    }
+
+    error!("{}: not implemented: {:?}", function!(), set_vidpn_source_address_with_multiplane_overlay3);
+    for plane in planes {
+        error!("{}: plane {:?}", function!(), plane);
+    }
+
     STATUS::NOT_IMPLEMENTED.to_u32()
 }
 
@@ -2072,12 +2126,10 @@ unsafe extern "C" fn set_timings_from_vidpn(adapter: HANDLE, set_timings_from_vi
     STATUS::NOT_IMPLEMENTED.to_u32()
 }
 
-/*
 unsafe extern "C" fn post_multi_plane_overlay_present(adapter: HANDLE, post_multi_plane_overlay_present: *const DXGKARG_POSTMULTIPLANEOVERLAYPRESENT) -> NTSTATUS {
     error!("{}: not implemented", function!());
     STATUS::NOT_IMPLEMENTED.to_u32()
 }
-*/
 
 unsafe extern "C" fn validate_update_allocation_property(adapter: HANDLE, validate_update_allocation_property: *const  DXGKARG_VALIDATEUPDATEALLOCPROPERTY) -> NTSTATUS {
     error!("{}: not implemented", function!());
