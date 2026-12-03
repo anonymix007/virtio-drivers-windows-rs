@@ -295,6 +295,7 @@ enum Callback<const MAX_INLINE: usize> {
     UpdateCursor(SyncEvent, UpdateCursor),
     FreeContextId(NonZero<u32>),
     FreeResourceId(NonZero<u32>),
+    FreeBacking(AlignedBox<[u8]>),
     FreeOffset(offset_allocator::Allocation),
     DmaCompleted(Engine, u32),
     DmaCompletedWithAllocations(Engine, u32, AllocationsBatch),
@@ -1022,6 +1023,11 @@ impl<const Q: u16, const SIZE: usize, const IN: usize, const OUT: usize> Queue<Q
 
             Callback::FreeResourceId(id) => {
                 chan.data.resource_id.free(id.get());
+                self.mark_free(i);
+            },
+
+            Callback::FreeBacking(pages) => {
+                drop(pages);
                 self.mark_free(i);
             },
 
@@ -2018,6 +2024,15 @@ impl GpuChannel {
         )?;
 
         Ok(())
+    }
+
+    pub fn resource_detach_and_free_backing(&self, id: NonZero<u32>, pages: AlignedBox<[u8]>) -> Result<(), NtStatus> {
+        let cmd = gpu::ResourceDetachBacking {
+            header: self.new_header(gpu::Command::RESOURCE_DETACH_BACKING, true, None, None),
+            resource_id: id.get(),
+            _padding: 0,
+        };
+        self.control.request_async::<_, gpu::CtrlHeader>(cmd, Callback::FreeBacking(pages))
     }
 
     pub fn resource_unref(&self, id: NonZero<u32>) -> Result<(), NtStatus> {

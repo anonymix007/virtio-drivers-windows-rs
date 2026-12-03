@@ -982,8 +982,8 @@ impl Drop for Device {
     fn drop(&mut self) {
         self.tag = 0;
 
-        if let Some(query) = self.query_buffer.get_mut() {
-            let _ = self.chan.resource_detach_backing(query.id).inspect_err(|e|
+        if let Some(query) = self.query_buffer.get_mut().take() {
+            let _ = self.chan.resource_detach_and_free_backing(query.id, query.buf).inspect_err(|e|
                error!("{}: failed to detach backing from resource: {:?}", function!(), e)
             );
 
