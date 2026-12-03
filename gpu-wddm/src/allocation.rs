@@ -765,101 +765,103 @@ impl Allocation {
     }
 
     pub fn map_blob(&self, device: &Device) -> Result<NonNull<u8>, NtStatus> {
-        let is_mapped = self.is_mapped();
-
         match (&self.resource, &self.mapping) {
             (VirtioResource::_3D {..}, ResourceMapping::_3D {..}) => {
                 error!("{}: cannot map 3d resource: {:?}", function!(), self);
                 Err(NtStatus(STATUS::INVALID_PARAMETER))
             },
             (VirtioResource::Blob { size, flags, ..}, ResourceMapping::Blob { map }) => {
-                //if !self.can_be_mapped
-                if flags.contains(BlobFlag::MAPPABLE) {
-                    if is_mapped {
-                        error!("{}: cannot map blob multiple times: {:?}", function!(), self);
-                        Err(NtStatus(STATUS::ALREADY_COMMITTED))
-                    } else {
-                        // Fuck borrow checker, this is stupid
-                        Self::set_flag_mapped(&self.flags, true);
-
-                        let (offset_alloc, bar_offset, map_info) = device.context_map_blob(self.id, *size)?;
-                        let phys = device.get_shmem_slice().0 + bar_offset;
-
-                        let caching_type = match map_info {
-                            gpu::VIRTIO_GPU_MAP_CACHE_NONE => {
-                                warn!("{}: map blob returned unexpected caching type VIRTIO_GPU_MAP_CACHE_NONE for {:?}", function!(), self);
-                                MEMORY_CACHING_TYPE::MmNonCached
-                            },
-                            gpu::VIRTIO_GPU_MAP_CACHE_CACHED => MEMORY_CACHING_TYPE::MmCached,
-                            gpu::VIRTIO_GPU_MAP_CACHE_UNCACHED => MEMORY_CACHING_TYPE::MmNonCached,
-                            gpu::VIRTIO_GPU_MAP_CACHE_WC => MEMORY_CACHING_TYPE::MmWriteCombined,
-                            _ => {
-                                error!("{}: map blob returned unknown caching type 0x{:x} for {:?}", function!(), map_info, self);
-                                return Err(NtStatus(STATUS::IO_DEVICE_ERROR));
-                            },
-                        };
-
-                        if *size >= u32::MAX as _ {
-                            error!("{}: mapping too big blobs of size {:?} is not implemented yet", function!(), size);
-                            return Err(NtStatus(STATUS::NOT_IMPLEMENTED));
-                        };
-
-                        let mdl = MdlOwned::from_io_physical_range(phys, *size)?;
-
-                        let ptr = match microseh::try_seh(|| -> Option<NonNull<u8>> {
-                            if let Some(ptr) = mm_map_locked_pages_specify_cache(&mdl, true, wdk::wdm::MEMORY_CACHING_TYPE(caching_type.0), None) {
-                                //unsafe {
-                                //    core::ptr::write_bytes(ptr.as_ptr(), 0, *size as _);
-                                //}
-                                Some(ptr)
-                            } else {
-                                None
-                            }
-                        }) {
-                            Ok(Some(ptr)) => ptr,
-                            Ok(None) => {
-                                error!("{}: Failed to map (offset {:X}) with caching type {:?}: {:?}", function!(), bar_offset, caching_type, self);
-                                return Err(NtStatus(STATUS::UNSUCCESSFUL));
-                            }
-                            Err(e) => {
-                                error!("{}: Exception {:?} while trying to map (offset {:X}) with caching type {:?}: {:?}", function!(), e, bar_offset, caching_type, self);
-                                return Err(e.into());
-                            },
-                        };
-
-                        map.write().replace((offset_alloc, mdl, ptr));
-
-                        debug!("{}: Mapped alloc (offset {:X}) at address {:?} with caching type {:?}: {:?}", function!(), bar_offset, ptr, caching_type, self);
-                        Ok(ptr)
-                    }
-                } else {
+                if !flags.contains(BlobFlag::MAPPABLE) {
                     error!("{}: cannot map unmappable blob: {:?}", function!(), self);
-                    Err(NtStatus(STATUS::INVALID_PARAMETER))
+                    return Err(NtStatus(STATUS::INVALID_PARAMETER));
                 }
+
+                if self.flags.fetch_or(ALLOCATION_FLAG_MAPPED, Ordering::SeqCst) & ALLOCATION_FLAG_MAPPED != 0 {
+                    error!("{}: cannot map blob multiple times: {:?}", function!(), self);
+                    return Err(NtStatus(STATUS::ALREADY_COMMITTED));
+                }
+
+                device.context_map_blob(self.id, *size).and_then(|(offset_alloc, bar_offset, map_info)| {
+                    match self.map_blob_pages(device, *size, bar_offset, map_info) {
+                        Ok((mdl, ptr)) => {
+                            map.write().replace((offset_alloc, mdl, ptr));
+                            Ok(ptr)
+                        },
+                        Err(e) => {
+                            let _ = device.resource_unmap_blob(self.id, offset_alloc).inspect_err(|e|
+                                error!("{}: failed to unmap blob after a failed map: {:?}", function!(), e)
+                            );
+                            Err(e)
+                        },
+                    }
+                }).inspect_err(|e| Self::set_flag_mapped(&self.flags, false))
             },
             _ => unreachable!("invalid allocation"),
         }
     }
 
+    fn map_blob_pages(&self, device: &Device, size: u64, bar_offset: u64, map_info: u32) -> Result<(MdlOwned, NonNull<u8>), NtStatus> {
+        let phys = device.get_shmem_slice().0 + bar_offset;
+
+        let caching_type = match map_info {
+            gpu::VIRTIO_GPU_MAP_CACHE_NONE => {
+                warn!("{}: map blob returned unexpected caching type VIRTIO_GPU_MAP_CACHE_NONE for {:?}", function!(), self);
+                MEMORY_CACHING_TYPE::MmNonCached
+            },
+            gpu::VIRTIO_GPU_MAP_CACHE_CACHED => MEMORY_CACHING_TYPE::MmCached,
+            gpu::VIRTIO_GPU_MAP_CACHE_UNCACHED => MEMORY_CACHING_TYPE::MmNonCached,
+            gpu::VIRTIO_GPU_MAP_CACHE_WC => MEMORY_CACHING_TYPE::MmWriteCombined,
+            _ => {
+                error!("{}: map blob returned unknown caching type 0x{:x} for {:?}", function!(), map_info, self);
+                return Err(NtStatus(STATUS::IO_DEVICE_ERROR));
+            },
+        };
+
+        if size >= u32::MAX as _ {
+            error!("{}: mapping too big blobs of size {:?} is not implemented yet", function!(), size);
+            return Err(NtStatus(STATUS::NOT_IMPLEMENTED));
+        };
+
+        let mdl = MdlOwned::from_io_physical_range(phys, size)?;
+
+        let ptr = match microseh::try_seh(|| -> Option<NonNull<u8>> {
+            mm_map_locked_pages_specify_cache(&mdl, true, wdk::wdm::MEMORY_CACHING_TYPE(caching_type.0), None)
+        }) {
+            Ok(Some(ptr)) => ptr,
+            Ok(None) => {
+                error!("{}: Failed to map (offset {:X}) with caching type {:?}: {:?}", function!(), bar_offset, caching_type, self);
+                return Err(NtStatus(STATUS::UNSUCCESSFUL));
+            }
+            Err(e) => {
+                error!("{}: Exception {:?} while trying to map (offset {:X}) with caching type {:?}: {:?}", function!(), e, bar_offset, caching_type, self);
+                return Err(e.into());
+            },
+        };
+
+        debug!("{}: Mapped alloc (offset {:X}) at address {:?} with caching type {:?}: {:?}", function!(), bar_offset, ptr, caching_type, self);
+        Ok((mdl, ptr))
+    }
+
     pub fn unmap_blob(&self, chan: &GpuChannel) -> Result<(), NtStatus> {
-        if self.is_mapped() {
-            self.set_mapped(false);
-            let (offset_alloc, mdl, ptr) = match &self.mapping {
-                ResourceMapping::_3D { .. } => {
-                    unreachable!();
-                },
-                ResourceMapping::Blob { map } => {
-                    map.write().take().unwrap()
-                },
-            };
-
-            mm_unmap_locked_pages(&mdl, ptr);
-
-            chan.resource_unmap_blob(self.id, offset_alloc)
-        } else {
+        if !self.is_mapped() {
             warn!("{}: cannot unmap not mapped resource: {:?}", function!(), self);
-            Err(NtStatus(STATUS::INVALID_PARAMETER))
+            return Err(NtStatus(STATUS::INVALID_PARAMETER));
         }
+        let Some((offset_alloc, mdl, ptr)) = (match &self.mapping {
+            ResourceMapping::_3D { .. } => {
+                unreachable!();
+            },
+            ResourceMapping::Blob { map } => map.write().take(),
+        }) else {
+            warn!("{}: blob is being mapped, nothing to unmap: {:?}", function!(), self);
+            return Err(NtStatus(STATUS::INVALID_PARAMETER));
+        };
+
+        mm_unmap_locked_pages(&mdl, ptr);
+
+        let unmapped = chan.resource_unmap_blob(self.id, offset_alloc);
+        Self::set_flag_mapped(&self.flags, false);
+        unmapped
     }
 
     /*pub fn set_blob_info(&self, blob_layout: BlobLayout) -> Option<()> {
