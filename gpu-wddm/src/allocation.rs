@@ -39,6 +39,7 @@ use wdk::{
         KeEvent,
         NtTime,
         MdlOwned,
+        ProcessRef,
         ke_delay_execution_thread,
         mm_map_locked_pages_specify_cache,
         mm_unmap_locked_pages,
@@ -259,7 +260,7 @@ pub enum ResourceMapping {
         map: RwLock<(u64, SmallVec<[MemEntry; 2]>)>,
     },
     Blob {
-        map: RwLock<Option<(offset_allocator::Allocation, MdlOwned, NonNull<u8>)>>,
+        map: RwLock<Option<(offset_allocator::Allocation, MdlOwned, NonNull<u8>, ProcessRef)>>,
     },
 }
 
@@ -753,7 +754,7 @@ impl Allocation {
         let start = match &self.mapping {
             ResourceMapping::_3D { .. } => None,
             ResourceMapping::Blob { map } => {
-                if let Some((map, mdl, ptr)) = map.read().as_ref() {
+                if let Some((map, _, _, _)) = map.read().as_ref() {
                     Some(map.offset as u64 * wdk::wdm::PAGE_SIZE as u64)
                 } else {
                     None
@@ -784,7 +785,9 @@ impl Allocation {
                 device.context_map_blob(self.id, *size).and_then(|(offset_alloc, bar_offset, map_info)| {
                     match self.map_blob_pages(device, *size, bar_offset, map_info) {
                         Ok((mdl, ptr)) => {
-                            map.write().replace((offset_alloc, mdl, ptr));
+                            // Mapped into the calling process: its unmap
+                            // must happen there, or not at all once it exits.
+                            map.write().replace((offset_alloc, mdl, ptr, ProcessRef::current()));
                             Ok(ptr)
                         },
                         Err(e) => {
@@ -842,22 +845,35 @@ impl Allocation {
         Ok((mdl, ptr))
     }
 
-    pub fn unmap_blob(&self, chan: &GpuChannel) -> Result<(), NtStatus> {
+    pub fn unmap_blob(&self, chan: &GpuChannel, destroy: bool) -> Result<(), NtStatus> {
         if !self.is_mapped() {
             warn!("{}: cannot unmap not mapped resource: {:?}", function!(), self);
             return Err(NtStatus(STATUS::INVALID_PARAMETER));
         }
-        let Some((offset_alloc, mdl, ptr)) = (match &self.mapping {
+        let Some((offset_alloc, mdl, ptr, owner)) = (match &self.mapping {
             ResourceMapping::_3D { .. } => {
                 unreachable!();
             },
-            ResourceMapping::Blob { map } => map.write().take(),
+            ResourceMapping::Blob { map } => {
+                let mut map = map.write();
+                if !destroy && map.as_ref().is_some_and(|(_, _, _, owner)| !owner.is_current()) {
+                    error!("{}: the blob is mapped by another process: {:?}", function!(), self);
+                    return Err(NtStatus(STATUS::INVALID_PARAMETER));
+                }
+                map.take()
+            },
         }) else {
             warn!("{}: blob is being mapped, nothing to unmap: {:?}", function!(), self);
             return Err(NtStatus(STATUS::INVALID_PARAMETER));
         };
 
-        mm_unmap_locked_pages(&mdl, ptr);
+        // Apparently, freeing blob mapping for a dying process can deadlock Windows.
+        // So let's just don't, its address space is going to be cleaned up anyway.
+        // Also, apparently, allocation might be destroyed outside of the process context,
+        // so we have to attach to the process address space for the unmapping to work.
+        if !owner.is_exiting() {
+            owner.attached(|| mm_unmap_locked_pages(&mdl, ptr));
+        }
 
         let unmapped = chan.resource_unmap_blob(self.id, offset_alloc);
         Self::set_flag_mapped(&self.flags, false);

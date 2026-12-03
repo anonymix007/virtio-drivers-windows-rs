@@ -2174,7 +2174,7 @@ impl Adapter {
 
                 let alloc = state.queue_handler.dxgk_interface().allocation_from_handle(blob_map.handle).ok_or(STATUS::INVALID_HANDLE)?;
                 if { blob_map.flags }.contains(BlobMapFlags::UNMAP) {
-                    alloc.unmap_blob(&state.queue_handler.chan)?;
+                    alloc.unmap_blob(&state.queue_handler.chan, false)?;
                 } else {
                     let ptr = alloc.map_blob(&device)?;
                     blob_map.ptr.ptr = Some(ptr);
@@ -2984,7 +2984,7 @@ impl Adapter {
 
         if alloc.is_mapped() {
             debug!("{}: unmapping blob: {:?}", function!(), alloc);
-            let _ = alloc.unmap_blob(chan).inspect_err(|e|
+            let _ = alloc.unmap_blob(chan, true).inspect_err(|e|
                 error!("failed to unmap blob resource {}: {:?}", id, e)
             );
         }
