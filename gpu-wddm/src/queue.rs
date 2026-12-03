@@ -1861,14 +1861,11 @@ impl GpuChannel {
 
     pub fn context_detach_resource(&self, ctx_id: NonZero<u32>, res_id: NonZero<u32>) -> Result<(), NtStatus> {
         let cmd = gpu::CmdCtxResource {
-            header: self.new_header(gpu::Command::CTX_DETACH_RESOURCE, true, Some(ctx_id), None),
+            header: self.new_header(gpu::Command::CTX_DETACH_RESOURCE, false, Some(ctx_id), None),
             resource_id: res_id.get(),
             _padding: 0,
         };
-        let resp: gpu::CtrlHeader = self.control.request_blocking(cmd, self)?;
-        map_virtio_error!(resp.check_type(gpu::Command::OK_NODATA)).inspect_err(|_|
-            warn!("{}: failed to detach resource {} from context {}", function!(), res_id.get(), ctx_id.get())
-        )
+        self.control.request_async::<_, gpu::CtrlHeader>(cmd, Callback::None)
     }
 
     // TODO: mark device as lost on any error in resource_create_blob, create_context etc
