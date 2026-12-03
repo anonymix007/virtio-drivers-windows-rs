@@ -898,6 +898,60 @@ pub fn mm_unmap_locked_pages(mdl: &MdlOwned, addr: NonNull<u8>) {
     unsafe { MmUnmapLockedPages(addr.as_ptr() as _, mdl.0) };
 }
 
+pub struct ProcessRef(PEPROCESS);
+
+unsafe impl Send for ProcessRef {}
+unsafe impl Sync for ProcessRef {}
+
+impl core::fmt::Debug for ProcessRef {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "ProcessRef({:p})", self.0)
+    }
+}
+
+impl ProcessRef {
+    pub fn current() -> Self {
+        Self(unsafe {
+            let p = IoGetCurrentProcess();
+
+            assert_irql!(<= DISPATCH_LEVEL);
+            ObfReferenceObject(p as _);
+
+            p
+        })
+    }
+
+    pub fn is_current(&self) -> bool {
+        let current = unsafe { IoGetCurrentProcess() };
+        current == self.0
+    }
+
+    pub fn is_exiting(&self) -> bool {
+        assert_irql!(<= APC_LEVEL);
+        let status = unsafe { PsGetProcessExitStatus(self.0) };
+        winresult::NtStatus::from(status) != winresult::STATUS::PENDING
+    }
+
+    pub fn attached<R>(&self, f: impl FnOnce() -> R) -> R {
+        if self.is_current() {
+            return f();
+        }
+
+        assert_irql!(<= APC_LEVEL);
+        let mut state = unsafe { zeroed() };
+        unsafe { KeStackAttachProcess(self.0, &mut state) };
+        let result = f();
+        unsafe { KeUnstackDetachProcess(&mut state) };
+        result
+    }
+}
+
+impl Drop for ProcessRef {
+    fn drop(&mut self) {
+        unsafe { ObfDereferenceObject(self.0 as _) };
+    }
+}
+
 pub fn mm_map_io_space(addr: u64, len: u64, cache: MEMORY_CACHING_TYPE) -> Option<NonNull<u8>> {
     let addr = PHYSICAL_ADDRESS {
         QuadPart: addr as _,
