@@ -3,7 +3,7 @@
 This repository contains different VirtIO kernel drivers for Windows, currently only one is available with more drivers yet to come:
 - VirtIO-GPU full (render + display) WDDM 2.0 kernel-mode driver (corresponding [UMD](https://github.com/anonymix007/virtio-d3d11))
 
-## Quick start
+## Building from sources
 - Download [EWDK](https://learn.microsoft.com/en-us/legal/windows/hardware/enterprise-wdk-license-2026) and mount the ISO somewhere.
 - Create an environment file (`ewdk.env`) pointing to the EWDK dirs and versions:
 ```
@@ -31,7 +31,7 @@ export KEY="/path/to/cert/localhost-km.pfx"
 ```
 
 ## Installation
-Driver package will be available in the target/dist folder. At the very least it will contain the following files:
+Either build driver from source code (see the section above) or download a CI-built driver-package artifact. At the very least it should contain the following files:
 ```console
 $ tree target/dist
 target/dist
@@ -42,7 +42,7 @@ target/dist
 ├── virtio_wddm_rs.sys
 └── vulkan_virtio.dll
 ```
-Copy them to the VM. If you have an older version of the driver installed, it's recommended to uninstall it first:
+Copy these files to the VM. If you have an older version of the driver installed, it's recommended to uninstall it first:
 ```cmd
 C:\Users\User>pnputil /enum-drivers
 Microsoft PnP Utility
@@ -64,6 +64,12 @@ Microsoft PnP Utility
 Ignoring /force when used with /uninstall to delete driver package.
 Driver package uninstalled.
 Driver package deleted successfully.
+```
+
+If you don't have test signing enabled, enable it and add the test certificate to the list of trusted publishers:
+```
+Bcdedit.exe -set TESTSIGNING ON
+certutil -addstore -f TrustedPublisher "path\to\VirtIOTestCert.cer"
 ```
 Then, install the new driver:
 ```
