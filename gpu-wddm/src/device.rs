@@ -529,6 +529,17 @@ impl Device {
     pub fn render(&self, render: &mut DXGKARG_RENDER) -> Result<(), NtStatus> {
         trace!("{}: commands length: {}", function!(), render.CommandLength);
 
+        // Checked before anything is built: building marks the allocations busy
+        if (render.DmaBufferPrivateDataSize as usize) < size_of::<CommandDmaPrivate>() {
+            error!("{}: no dma private data (not enough space: {} < size_of::<CommandDmaPrivate>())", function!(), render.DmaBufferPrivateDataSize);
+            return Err(NtStatus(STATUS::GRAPHICS_INSUFFICIENT_DMA_BUFFER));
+        }
+
+        if render.pDmaBufferPrivateData.is_null() {
+            error!("{}: no dma private data", function!());
+            return Err(NtStatus(STATUS::INVALID_PARAMETER));
+        }
+
         let dma_priv = match microseh::try_seh(|| -> Result<CommandDmaPrivate, NtStatus> {
             let patchloc_in = slice_from_raw_parts(render.pPatchLocationListIn, render.PatchLocationListInSize as _);
 
@@ -782,21 +793,11 @@ impl Device {
 
         debug!("{}: converted commands into dma: {:?}", function!(), dma_priv);
 
-        if (render.DmaBufferPrivateDataSize as usize) < size_of::<CommandDmaPrivate>() {
-            error!("{}: no dma private data (not enough space: {} < size_of::<CommandDmaPrivate>())", function!(), render.DmaBufferPrivateDataSize);
-            return Err(NtStatus(STATUS::GRAPHICS_INSUFFICIENT_DMA_BUFFER));
-        }
-
-        if !render.pDmaBufferPrivateData.is_null() {
-            unsafe {
-                let dma_priv_ptr = transmute::<_, *mut CommandDmaPrivate>(render.pDmaBufferPrivateData);
-                dma_priv_ptr.write(dma_priv);
-                render.pDmaBufferPrivateData = render.pDmaBufferPrivateData.byte_add(size_of::<CommandDmaPrivate>());
-            };
-        } else {
-            error!("{}: no dma private data", function!());
-            return Err(NtStatus(STATUS::INVALID_PARAMETER));
-        }
+        unsafe {
+            let dma_priv_ptr = transmute::<_, *mut CommandDmaPrivate>(render.pDmaBufferPrivateData);
+            dma_priv_ptr.write(dma_priv);
+            render.pDmaBufferPrivateData = render.pDmaBufferPrivateData.byte_add(size_of::<CommandDmaPrivate>());
+        };
 
         Ok(())
     }
