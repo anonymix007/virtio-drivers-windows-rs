@@ -446,6 +446,7 @@ impl Into<CreateAllocation> for VirtioResource {
                             flags,
                             size,
                             info: layout.info,
+                            reserved: 0,
                         },
                     },
                     res_id: 0,

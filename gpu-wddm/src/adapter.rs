@@ -1180,13 +1180,12 @@ impl<const N: usize> core::fmt::Write for Utf16BufferWriter<N> {
 pub enum Engine {
     Blit,
     Paging,
-    Graphics,
-    VideoDecode,
-    VideoEncode,
-    VideoProcessing,
-    // TODO: we might want to expose more copy/compute engines
-    Copy,
-    Compute,
+    Graphics(u8),
+    VideoDecode(u8),
+    VideoEncode(u8),
+    VideoProcessing(u8),
+    Copy(u8),
+    Compute(u8),
     Other(u8),
 }
 
@@ -1195,15 +1194,15 @@ impl TryFrom<u32> for Engine {
 
     fn try_from(ordinal: u32) -> Result<Self, u32> {
         match ordinal {
-            ENGINE_BLIT => Ok(Self::Blit),
-            ENGINE_PAGING => Ok(Self::Paging),
-            ENGINE_GRAPHICS => Ok(Self::Graphics),
-            ENGINE_VIDEO_DECODE => Ok(Self::VideoDecode),
-            ENGINE_VIDEO_ENCODE => Ok(Self::VideoEncode),
-            ENGINE_VIDEO_PROCESSING => Ok(Self::VideoProcessing),
-            ENGINE_COPY => Ok(Self::Copy),
-            ENGINE_COMPUTE => Ok(Self::Compute),
-            ENGINE_OTHER_START..=ENGINE_OTHER_END => Ok(Self::Other((ordinal - ENGINE_OTHER_START) as _)),
+            Self::BLIT                                        => Ok(Self::Blit),
+            Self::PAGING                                      => Ok(Self::Paging),
+            Self::GRAPHICS_START..=Self::GRAPHICS_END         => Ok(Self::Graphics((ordinal - Self::GRAPHICS_START) as _)),
+            Self::VIDEO_DECODE_START..=Self::VIDEO_DECODE_END => Ok(Self::VideoDecode((ordinal - Self::VIDEO_DECODE_START) as _)),
+            Self::VIDEO_ENCODE_START..=Self::VIDEO_ENCODE_END => Ok(Self::VideoEncode((ordinal - Self::VIDEO_ENCODE_START) as _)),
+            Self::VIDEO_PROC_START..=Self::VIDEO_PROC_END     => Ok(Self::VideoProcessing((ordinal - Self::VIDEO_PROC_START) as _)),
+            Self::COPY_START..=Self::COPY_END                 => Ok(Self::Copy((ordinal - Self::COPY_START) as _)),
+            Self::COMPUTE_START..=Self::COMPUTE_END           => Ok(Self::Compute((ordinal - Self::COMPUTE_START) as _)),
+            Self::OTHER_START..=Self::OTHER_END               => Ok(Self::Other((ordinal - Self::OTHER_START) as _)),
             _ => Err(ordinal),
         }
     }
@@ -1212,33 +1211,53 @@ impl TryFrom<u32> for Engine {
 impl Into<u32> for Engine {
     fn into(self) -> u32 {
         match self {
-            Self::Blit => ENGINE_BLIT,
-            Self::Paging => ENGINE_PAGING,
-            Self::Graphics => ENGINE_GRAPHICS,
-            Self::VideoDecode => ENGINE_VIDEO_DECODE,
-            Self::VideoEncode => ENGINE_VIDEO_ENCODE,
-            Self::VideoProcessing => ENGINE_VIDEO_PROCESSING,
-            Self::Copy => ENGINE_COPY,
-            Self::Compute => ENGINE_COMPUTE,
-            Self::Other(i) => {
-                let i = i as u32;
-                assert!(i < Self::OTHER_COUNT);
-                ENGINE_OTHER_START + i
-            },
+            Self::Blit               => Self::BLIT,
+            Self::Paging             => Self::PAGING,
+            Self::Graphics(i)        => Self::GRAPHICS_START + (i as u32),
+            Self::VideoDecode(i)     => Self::VIDEO_DECODE_START + (i as u32),
+            Self::VideoEncode(i)     => Self::VIDEO_ENCODE_START + (i as u32),
+            Self::VideoProcessing(i) => Self::VIDEO_PROC_START + (i as u32),
+            Self::Copy(i)            => Self::COPY_START + (i as u32),
+            Self::Compute(i)         => Self::COMPUTE_START + (i as u32),
+            Self::Other(i)           => Self::OTHER_START + (i as u32),
         }
     }
 }
 
 impl Engine {
-    pub const OTHER_COUNT: u32 = ENGINE_OTHER_END - ENGINE_OTHER_START + 1;
-    pub const TOTAL_COUNT: u32 = ENGINE_OTHER_START + Engine::OTHER_COUNT;
+    pub const BLIT:               u32 = 0;
+    pub const PAGING:             u32 = 1;
+
+    // TODO: can we unhardcode these?
+    pub const GRAPHICS_START:     u32 = 2;
+    pub const GRAPHICS_END:       u32 = 2;
+
+    pub const VIDEO_DECODE_START: u32 = 3;
+    pub const VIDEO_DECODE_END:   u32 = 3;
+
+    pub const VIDEO_ENCODE_START: u32 = 4;
+    pub const VIDEO_ENCODE_END:   u32 = 4;
+
+    pub const VIDEO_PROC_START:   u32 = 5;
+    pub const VIDEO_PROC_END:     u32 = 5;
+
+    pub const COPY_START:         u32 = 6;
+    pub const COPY_END:           u32 = 13;
+
+    pub const COMPUTE_START:      u32 = 14;
+    pub const COMPUTE_END:        u32 = 22;
+
+    pub const OTHER_START:        u32 = 23;
+    pub const OTHER_END:          u32 = 63;
+
+    pub const TOTAL_COUNT: u32 = 64;
 
     pub fn try_from_node_ordinal(ordinal: u32) -> Option<Self> {
         Self::try_from(ordinal).ok()
     }
 
-    pub fn node_ordinal(&self) -> u32 {
-        (*self).into()
+    pub fn node_ordinal(self) -> u32 {
+        self.into()
     }
 
     pub const fn supports_hw_sched(&self) -> bool {
@@ -1246,7 +1265,7 @@ impl Engine {
             Engine::Blit | Engine::Paging => {
                 false
             },
-            Engine::Graphics | Engine::VideoDecode | Engine::VideoEncode | Engine::VideoProcessing | Engine::Copy | Engine::Compute | Engine::Other(_) => {
+            Engine::Graphics(_) | Engine::VideoDecode(_) | Engine::VideoEncode(_) | Engine::VideoProcessing(_) | Engine::Copy(_) | Engine::Compute(_) | Engine::Other(_) => {
                 true
             },
         }
@@ -1264,35 +1283,35 @@ impl Engine {
                 metadata.GpuMmuSupported = true as _;
             },
 
-            Engine::Graphics => {
+            Engine::Graphics(_) => {
                 metadata.EngineType = DXGK_ENGINE_TYPE::DXGK_ENGINE_TYPE_3D;
                 metadata.GpuMmuSupported = true as _;
                 metadata.Flags.set_ContextSchedulingSupported(true);
                 metadata.Flags.set_RingBufferFenceRelease(true);
             },
 
-            Engine::VideoDecode => {
+            Engine::VideoDecode(_) => {
                 metadata.EngineType = DXGK_ENGINE_TYPE::DXGK_ENGINE_TYPE_VIDEO_DECODE;
                 metadata.GpuMmuSupported = true as _;
                 metadata.Flags.set_ContextSchedulingSupported(true);
                 metadata.Flags.set_RingBufferFenceRelease(true);
             },
 
-            Engine::VideoEncode => {
+            Engine::VideoEncode(_) => {
                 metadata.EngineType = DXGK_ENGINE_TYPE::DXGK_ENGINE_TYPE_VIDEO_ENCODE;
                 metadata.GpuMmuSupported = true as _;
                 metadata.Flags.set_ContextSchedulingSupported(true);
                 metadata.Flags.set_RingBufferFenceRelease(true);
             },
 
-            Engine::VideoProcessing  => {
+            Engine::VideoProcessing(_)  => {
                 metadata.EngineType = DXGK_ENGINE_TYPE::DXGK_ENGINE_TYPE_VIDEO_PROCESSING;
                 metadata.GpuMmuSupported = true as _;
                 metadata.Flags.set_ContextSchedulingSupported(true);
                 metadata.Flags.set_RingBufferFenceRelease(true);
             },
 
-            Engine::Copy => {
+            Engine::Copy(_) => {
                 metadata.EngineType = DXGK_ENGINE_TYPE::DXGK_ENGINE_TYPE_COPY;
                 metadata.GpuMmuSupported = true as _;
 
@@ -1300,7 +1319,7 @@ impl Engine {
                 metadata.Flags.set_RingBufferFenceRelease(true);
             },
 
-            Engine::Compute | Engine::Other(_) => {
+            Engine::Compute(_) | Engine::Other(_) => {
                 metadata.EngineType = DXGK_ENGINE_TYPE::DXGK_ENGINE_TYPE_OTHER;
                 metadata.GpuMmuSupported = true as _;
 
@@ -1805,6 +1824,15 @@ impl Adapter {
                 umd_priv.luid = state.luid;
                 umd_priv.capset_mask = state.supported_capsets;
                 umd_priv.drm_context = state.get_drm_context_type();
+
+                umd_priv.graphics         = EngineRange { start: Engine::GRAPHICS_START     as _, end: Engine::GRAPHICS_END     as _ };
+                umd_priv.video_decode     = EngineRange { start: Engine::VIDEO_DECODE_START as _, end: Engine::VIDEO_DECODE_END as _ };
+                umd_priv.video_encode     = EngineRange { start: Engine::VIDEO_ENCODE_START as _, end: Engine::VIDEO_ENCODE_END as _ };
+                umd_priv.video_processing = EngineRange { start: Engine::VIDEO_PROC_START   as _, end: Engine::VIDEO_PROC_END   as _ };
+                umd_priv.copy             = EngineRange { start: Engine::COPY_START         as _, end: Engine::COPY_END         as _ };
+                umd_priv.compute          = EngineRange { start: Engine::COMPUTE_START      as _, end: Engine::COMPUTE_END      as _ };
+
+                umd_priv.features = DriverFeatures::empty();
 
                 Ok(())
             },
