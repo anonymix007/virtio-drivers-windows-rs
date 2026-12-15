@@ -26,6 +26,7 @@ use core::{
         transmute,
         zeroed,
     },
+    marker::PhantomData,
     cell::UnsafeCell,
     sync::atomic::Ordering,
 };
@@ -849,7 +850,7 @@ unsafe extern "C" fn get_standard_allocation_driver_data(adapter: HANDLE, standa
     };
 
     let resource_priv = unsafe { transmute::<_, &mut CreateResource>(standard_allocation.pResourcePrivateDriverData) };
-    *resource_priv = CreateResource { tag: uapi::CREATE_RESOURCE_TAG, cmd: [] };
+    *resource_priv = CreateResource { tag: uapi::CREATE_RESOURCE_TAG, cmd: [], phantom: PhantomData };
 
     let alloc_priv = unsafe { transmute::<_, &mut CreateAllocation>(standard_allocation.pAllocationPrivateDriverData) };
 
@@ -1278,7 +1279,7 @@ unsafe extern "C" fn create_context(device: HANDLE, create_context: *mut DXGKARG
                 create_context.ContextInfo.Caps.set_DriverManagesResidency(true);
             },
 
-            Engine::Graphics | Engine::VideoDecode | Engine::VideoEncode | Engine::VideoProcessing | Engine::Copy | Engine::Compute | Engine::Other(_) => {
+            Engine::Graphics(_) | Engine::VideoDecode(_) | Engine::VideoEncode(_) | Engine::VideoProcessing(_) | Engine::Copy(_) | Engine::Compute(_) | Engine::Other(_) => {
                 if !create_context.Flags.HwQueueSupported() {
                     error!("{}: creating non-hw context on hw node {:?}", function!(), engine);
                 }

@@ -8,6 +8,7 @@ use core::{
         PhantomData,
         PhantomPinned,
     },
+    ops::RangeInclusive,
     cmp::min,
     fmt,
     str::from_utf8,
@@ -87,7 +88,7 @@ pub const ESCAPE_RESOURCE_BUSY_TAG:   u64 = 0x5355425243534556u64;
 //pub const ESCAPE_BLOB_INFO_SET_TAG:   u64 = 0x424F4C4243534556u64;
 pub const ESCAPE_BLOB_MAP_TAG:        u64 = 0x4250414D43534556u64;
 pub const ESCAPE_CONTEXT_INIT_TAG:    u64 = 0x4958544343534556u64;
-pub const ESCAPE_BLIT_INIT_TAG:       u64 = 0x54494C4243534556u64;
+//pub const ESCAPE_BLIT_INIT_TAG:       u64 = 0x54494C4243534556u64;
 pub const ESCAPE_EXEC_BUF_TAG:        u64 = 0x4345584543534556u64;
 //pub const ESCAPE_RESOURCE_ATTACH_TAG: u64 = 0x5454415243534556u64;
 
@@ -96,17 +97,6 @@ pub const ALLOCATE_3D_TAG:            u64 = 0x4C4744334C4C4156u64;
 pub const ALLOCATE_BLOB_TAG:          u64 = 0x424F4C424C4C4156u64;
 
 pub const SUBMIT_COMMAND_VIRTUAL_TAG: u64 = 0x56444D4342555356u64;
-
-pub const ENGINE_BLIT:             u32 = 0;
-pub const ENGINE_PAGING:           u32 = 1;
-pub const ENGINE_GRAPHICS:         u32 = 2;
-pub const ENGINE_VIDEO_DECODE:     u32 = 3;
-pub const ENGINE_VIDEO_ENCODE:     u32 = 4;
-pub const ENGINE_VIDEO_PROCESSING: u32 = 5;
-pub const ENGINE_COPY:             u32 = 6;
-pub const ENGINE_COMPUTE:          u32 = 7;
-pub const ENGINE_OTHER_START:      u32 = 8;
-pub const ENGINE_OTHER_END:        u32 = 63;
 
 /* This should not be manually implemented, use derive instead */
 pub unsafe trait Tagged: Sized {
@@ -343,6 +333,27 @@ impl TryFrom<u32> for DrmContext {
 }
 
 #[repr(C, packed)]
+#[derive(Debug, Copy, Clone)]
+pub struct EngineRange {
+    pub start: u8,
+    pub end: u8,
+}
+
+impl From<EngineRange> for RangeInclusive<u8> {
+    fn from(r: EngineRange) -> Self {
+        r.start..=r.end
+    }
+}
+
+bitflags! {
+    #[repr(transparent)]
+    #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+    pub struct DriverFeatures: u64 {
+        /* Empty for now */
+    }
+}
+
+#[repr(C, packed)]
 #[derive(Debug, Copy, Clone, Tagged)]
 #[tagged(ADAPTER_INFO_TAG)]
 pub struct AdapterInfo {
@@ -350,7 +361,17 @@ pub struct AdapterInfo {
 
     pub luid: u64,
     pub capset_mask: CapsetMask,
+
     pub drm_context: DrmContext,
+    pub graphics: EngineRange,
+    pub video_decode: EngineRange,
+
+    pub video_encode: EngineRange,
+    pub video_processing: EngineRange,
+    pub copy: EngineRange,
+    pub compute: EngineRange,
+
+    pub features: DriverFeatures,
 }
 
 /*
@@ -376,6 +397,7 @@ pub struct Capset {
     pub version: u32,
 
     pub capset: [u8; 0],
+    pub phantom: PhantomData<(*const u8, PhantomPinned)>,
 }
 
 impl Capset {
@@ -540,6 +562,7 @@ pub struct ExecBuffer {
 
     pub fence_id: u64,
     pub cmd: [u8; 0],
+    pub phantom: PhantomData<(*const u8, PhantomPinned)>,
 }
 
 impl ExecBuffer {
@@ -591,6 +614,7 @@ pub struct CreateResource {
     pub tag: u64,
 
     pub cmd: [u8; 0],
+    pub phantom: PhantomData<(*const u8, PhantomPinned)>,
 }
 
 impl CreateResource {
@@ -673,6 +697,7 @@ pub struct AllocateBlob {
     pub flags: BlobFlag,
     pub size: u64,
     pub info: BlobInfo,
+    pub reserved: u64,
 }
 
 #[repr(C, packed)]
@@ -981,8 +1006,6 @@ pub struct CommandHeaderRaw {
     pub flags: u8,
     pub ring: u8,
     pub size: u32,
-    //pub body: [Commands; 0],
-    //pub phantom: PhantomData<(*const Commands, PhantomPinned)>,
 }
 
 const _: () = assert!(core::mem::size_of::<CommandHeaderRaw>() == core::mem::size_of::<CommandHeader>());
@@ -1061,6 +1084,7 @@ pub struct CommandAllocation {
 pub struct SubmitCommand {
     pub tag: u64,
     pub cmd: [u8; 0],
+    pub phantom: PhantomData<(*const u8, PhantomPinned)>,
 }
 
 impl SubmitCommand {
@@ -1075,7 +1099,7 @@ impl SubmitCommand {
 
 pub const MAX_SUBMIT_COMMAND_VIRTUAL_SIZE: u32 = 8192;
 
-const _: () = assert!(core::mem::size_of::<AdapterInfo>() == 28);
+const _: () = assert!(core::mem::size_of::<AdapterInfo>() == 48);
 //const _: () = assert!(core::mem::size_of::<PCIInfo>() == 24);
 const _: () = assert!(core::mem::size_of::<Capset>() == 16);
 const _: () = assert!(core::mem::size_of::<ContextInit>() == 80);
@@ -1083,7 +1107,7 @@ const _: () = assert!(core::mem::size_of::<ContextInit>() == 80);
 const _: () = assert!(core::mem::size_of::<ResourceBusy>() == 22);
 //const _: () = assert!(core::mem::size_of::<BlobInfoSet>() == 72);
 //const _: () = assert!(core::mem::size_of::<Escape>() == 168);
-const _: () = assert!(core::mem::size_of::<AllocateBlob>() == 48);
+const _: () = assert!(core::mem::size_of::<AllocateBlob>() == 56);
 const _: () = assert!(core::mem::size_of::<Allocate3d>() == 56);
 const _: () = assert!(core::mem::size_of::<CreateAllocationInfo>() == 56);
 const _: () = assert!(core::mem::size_of::<CreateAllocation>() == 168);

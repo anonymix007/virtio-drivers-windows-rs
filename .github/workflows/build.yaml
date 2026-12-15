@@ -87,7 +87,7 @@ jobs:
 
       - name: Clone Mesa
         run: |
-          git clone https://gitlab.freedesktop.org/anonymix007/mesa.git -b venus-win32 --depth=1
+          git clone https://gitlab.freedesktop.org/anonymix007/mesa.git -b venus-win32-umd --depth=1
 
       - name: Resolve Mesa commit hash
         id: mesa-sha

@@ -14,7 +14,8 @@ packed = "__attribute__((packed))"
 bitflags = true
 
 [export]
-include=["AdapterInfo", "CreateAllocation", "CreateResource", "Escape", "CommandHeader", "CommandMapBlob", "CommandTransfer", "SubmitCommand"]
+include=["AdapterInfo", "CreateAllocation", "CreateResource", "Capset", "ContextInit", "ResourceInfo", "BlobMap", "ExecBuffer", "CommandHeader", "CommandMapBlob", "CommandTransfer", "SubmitCommand"]
+exclude=["MapAperture", "UnmapAperture", "ESCAPE_RESOURCE_BUSY_TAG"]
 prefix = "VIRTIO_WDDM_"
 renaming_overrides_prefixing = true
 
