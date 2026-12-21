@@ -6,9 +6,38 @@ use wdk::spin::{
     TimeoutMutex,
 };
 
-// TODO: DbgPrintEx logger
+#[cfg(feature = "dbgprint")]
+mod dbgprint {
+    use core::fmt::{Write, Error};
 
-#[cfg(target_arch = "x86_64")]
+    pub struct SerialPort;
+
+    impl SerialPort {
+        pub fn new() -> Self {
+            Self
+        }
+    }
+
+    impl Write for SerialPort {
+        fn write_str(&mut self, s: &str) -> Result<(), Error> {
+            use wdk::wdm::{DbgPrintEx, DPFLTR_ERROR_LEVEL, _DPFLTR_TYPE};
+
+            // DbgPrintEx truncates at 512 bytes
+            for chunk in s.as_bytes().chunks(256) {
+                unsafe {
+                    DbgPrintEx(_DPFLTR_TYPE::DPFLTR_IHVVIDEO_ID.0 as _, DPFLTR_ERROR_LEVEL, c"%.*s".as_ptr() as _, chunk.len() as i32, chunk.as_ptr());
+                }
+            }
+
+            Ok(())
+        }
+    }
+}
+
+#[cfg(feature = "dbgprint")]
+use dbgprint::SerialPort;
+
+#[cfg(all(target_arch = "x86_64", not(feature = "dbgprint")))]
 mod x86_64 {
     use core::fmt::{Write, Error};
 
@@ -32,10 +61,10 @@ mod x86_64 {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "dbgprint")))]
 use x86_64::SerialPort;
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "dbgprint")))]
 mod aarch64 {
     use core::{
         fmt::{Write, Error},
@@ -79,7 +108,7 @@ mod aarch64 {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "dbgprint")))]
 use aarch64::SerialPort;
 
 use crossbeam_queue::ArrayQueue;
@@ -234,6 +263,13 @@ pub unsafe fn force_flush() {
 
 impl Logger {
     fn try_flush(&self, entry: Option<LogEntry>) {
+        // While calling at interrupt levels is allowed, it's probably not a good idea:
+        // > calling DbgPrint at IRQL>DIRQL can cause deadlocks.
+        // It's fine, we don't generally print stuff in IRQ handlers anyway
+        if wdk::wdm::ke_get_current_irql() > wdk::wdm::DISPATCH_LEVEL {
+            return;
+        }
+
         let mut uart = if wdk::wdm::ke_get_current_irql() <= wdk::wdm::DISPATCH_LEVEL && let Some(entry) = entry {
             self.uart.lock()
         } else if let Some(uart) = self.uart.try_lock_timeout(10_000) {

@@ -45,6 +45,7 @@ chrono.workspace = true
 
 [features]
 default = ["full"]
+dbgprint = []
 full = ["render", "display"]
 render = []
 display = []
