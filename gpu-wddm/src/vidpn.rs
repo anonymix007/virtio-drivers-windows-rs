@@ -38,6 +38,7 @@ use wdk::{
 use crate::allocation::*;
 use crate::adapter::*;
 use crate::queue::*;
+use crate::atomic_weak::AtomicWeak;
 use crate::*;
 
 use virtio_drivers::{
@@ -1003,6 +1004,7 @@ pub struct FlipTimerContext {
     pub addrs: [AtomicU64; 16],
     //pub addrs: [(AtomicU64, AtomicPtr<Allocation>); 16],
     pub flipq: [Option<Arc<ArrayQueue<(Arc<Allocation>, u64)>>>; 16],
+    pub current: [AtomicWeak<Allocation>; 16],
     pub num_scanouts: u8,
     pub vsync_enabled: AtomicBool,
     pub vsync_timestamp: AtomicI64,
@@ -1027,12 +1029,31 @@ impl FlipTimerContext {
 
             let Some((alloc, addr)) = q.pop() else {
                 if !self.chan.flips_pending(i as _) {
+                    let addr = self.addrs[i].load(Ordering::Acquire);
+
+                    if let Some(alloc) = self.current[i].load(Ordering::Acquire).as_ref().and_then(Weak::upgrade) && alloc.take_dirty() {
+                        if let Some(res_id) = alloc.id() && let Some(rect) = alloc.rect() {
+                            if let Err(e) = self.chan.resource_flush_and_vsync(res_id, rect, i as _, addr) {
+                                error!("{}: failed to flush resource: {:?}", function!(), e);
+                                // Try again on the next tick rather than lose the write
+                                alloc.mark_dirty();
+                            } else {
+                                // Report vsync when flush actually succeeds
+                                continue;
+                            }
+                        } else {
+                            error!("{}: unflushable resource: id {:?}, rect {:?}", function!(), alloc.id(), alloc.rect());
+                        }
+                    }
                     scanouts[i] = Some(PHYSICAL_ADDRESS { QuadPart: self.addrs[i].load(Ordering::Acquire) as _ });
                 }
                 continue;
             };
 
             self.addrs[i].store(addr, Ordering::Release);
+            // The flip shows whatever was written to it so far
+            alloc.take_dirty();
+            self.current[i].swap(Some(Arc::downgrade(&alloc)), Ordering::Release);
 
             trace!("{}: alloc id {:?}: strong: {}, weak: {}", function!(), alloc.id(), Arc::strong_count(&alloc), Arc::weak_count(&alloc));
             trace!("{}: scanout {}: vsync {:x} for alloc {:?}", function!(), i, addr, alloc.id());

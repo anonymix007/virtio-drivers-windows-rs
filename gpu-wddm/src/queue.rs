@@ -56,6 +56,7 @@ use alloc::{
 
 use bitflags::bitflags;
 use smallvec::SmallVec;
+use smallbitvec::SmallBitVec;
 use pin_init::*;
 use zerocopy::*;
 use crossbeam_queue::*;
@@ -229,25 +230,28 @@ impl SyncEvent {
 }
 
 #[derive(Clone, Debug)]
-pub struct AllocationsBatch(SmallVec<[Arc<DeviceSpecificAllocation>; 2]>);
+pub struct AllocationsBatch(SmallVec<[Arc<DeviceSpecificAllocation>; 2]>, SmallBitVec);
 
 impl AllocationsBatch {
-    pub fn new(allocations: SmallVec<[Arc<DeviceSpecificAllocation>; 2]>) -> Self {
-        Self(allocations)
+    pub fn new(allocations: SmallVec<[Arc<DeviceSpecificAllocation>; 2]>, written: SmallBitVec) -> Self {
+        Self(allocations, written)
     }
 }
 
 impl Drop for AllocationsBatch {
     fn drop(&mut self) {
-        for alloc in &*self.0 {
+        debug_assert!(self.0.len() == self.1.len());
+
+        for (i, (alloc, written)) in self.0.iter().zip(self.1.iter()).enumerate() {
             let device = alloc.device.upgrade().unwrap();
 
             if let Some(alloc) = alloc.alloc.upgrade() {
                 trace!("{}: marking {:?} free", function!(), alloc);
+                // If this command wrote something to a primary, we might need to flush it on next vsync
+                if written {
+                    alloc.mark_dirty();
+                }
                 alloc.mark_free();
-                //if true {
-                //    alloc.debug_print_attached_pages(device.dxgk_interface());
-                //}
             } else {
                 error!("{}: trying to drop already freed allocation", function!());
             }
@@ -300,7 +304,7 @@ enum Callback<const MAX_INLINE: usize> {
     //AsyncCallback(dyn FnOnce() -> ()),
     // Async(...),
 }
-const _: () = assert!(size_of::<Callback<128>>() == 32);
+const _: () = assert!(size_of::<Callback<128>>() == 40);
 
 impl<const MAX_INLINE: usize> Callback<MAX_INLINE> {
     fn as_dma_completed(&self) -> Option<(Engine, u32)> {
@@ -1967,7 +1971,6 @@ impl GpuChannel {
         Ok(())
     }
 
-    /*
     pub fn resource_flush(&self, id: NonZero<u32>, rect: gpu::Rect) -> Result<(), NtStatus> {
         let cmd = gpu::ResourceFlush {
             header: self.new_header(gpu::Command::RESOURCE_FLUSH, false, None, None),
@@ -1979,7 +1982,6 @@ impl GpuChannel {
 
         Ok(())
     }
-    */
 
     pub fn resource_flush_and_vsync(&self, id: NonZero<u32>, rect: gpu::Rect, scanout_id: u32, addr: u64) -> Result<(), NtStatus> {
         let cmd = gpu::ResourceFlush {

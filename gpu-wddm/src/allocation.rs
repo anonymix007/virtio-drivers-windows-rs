@@ -586,6 +586,7 @@ impl fmt::Debug for DeviceSpecificAllocation {
 
 const ALLOCATION_FLAG_CREATED: u32 = 1u32 << 0;
 const ALLOCATION_FLAG_MAPPED:  u32 = 1u32 << 1;
+const ALLOCATION_FLAG_DIRTY:   u32 = 1u32 << 2;
 
 #[repr(C)]
 #[derive(Tagged, Debug)]
@@ -647,6 +648,14 @@ impl Allocation {
 
     pub fn is_mapped(&self) -> bool {
         (self.flags.load(Ordering::SeqCst) & ALLOCATION_FLAG_MAPPED) != 0
+    }
+
+    pub fn mark_dirty(&self) {
+        self.flags.fetch_or(ALLOCATION_FLAG_DIRTY, Ordering::SeqCst);
+    }
+
+    pub fn take_dirty(&self) -> bool {
+        (self.flags.fetch_and(!ALLOCATION_FLAG_DIRTY, Ordering::SeqCst) & ALLOCATION_FLAG_DIRTY) != 0
     }
 
     pub fn is_3d(&self) -> bool {
@@ -1197,6 +1206,18 @@ impl Allocation {
     pub fn fill_info(&self, alloc_info: &mut CreateAllocation) {
         *alloc_info = self.resource.clone().into();
         alloc_info.res_id = self.id.get();
+    }
+
+    pub fn rect(&self) -> Option<gpu::Rect> {
+        let (width, height) = match self.resource {
+            VirtioResource::_3D { width, height, .. } => (width, height),
+            VirtioResource::Blob { layout, .. } => {
+                let layout = layout?;
+                (layout.info.width, layout.info.height)
+            },
+        };
+
+        Some(gpu::Rect { x: 0, y: 0, width, height })
     }
 }
 

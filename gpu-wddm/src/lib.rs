@@ -52,6 +52,7 @@ mod logger;
 mod uapi;
 mod queue;
 mod init_option;
+mod atomic_weak;
 mod device;
 mod allocation;
 mod command;

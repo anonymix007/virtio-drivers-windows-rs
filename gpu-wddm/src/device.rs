@@ -513,8 +513,8 @@ impl Device {
         dst_alloc.mark_busy();
         src_alloc.mark_busy();
 
-        dma_priv.attach_allocation(src);
-        dma_priv.attach_allocation(dst);
+        dma_priv.attach_allocation(src, false);
+        dma_priv.attach_allocation(dst, true);
 
         unsafe {
             let dma_priv_ptr = transmute::<_, *mut CommandDmaPrivate>(present.pDmaBufferPrivateData);
@@ -743,7 +743,8 @@ impl Device {
                     error!("{}: allocation {:?} no longer exists", function!(), alloc.hDeviceSpecificAllocation);
                 }
 
-                dma_priv.attach_allocation(device_specific);
+                let written = alloc.__bindgen_anon_1.WriteOperation() != 0;
+                dma_priv.attach_allocation(device_specific, written);
             }
 
             // UPD: should not be anymore
