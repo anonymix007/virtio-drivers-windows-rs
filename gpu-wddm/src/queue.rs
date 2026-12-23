@@ -1298,6 +1298,10 @@ impl FenceTracker {
         }
     }
 
+    pub fn exists(&self, fence: u64) -> bool {
+        fence < self.next_fence.load(Ordering::SeqCst)
+    }
+
     pub fn query(&self, fence: u64) -> bool {
         let next_fence = self.next_fence.load(Ordering::SeqCst);
         fence < next_fence && !self.unsignaled.read().contains(&fence)
@@ -2079,7 +2083,12 @@ impl GpuChannel {
         Ok(())
     }
 
-    pub fn submit_fence(&self, engine: Engine, dxgk_fence: u32, virtio_fence: u64) {
+    pub fn submit_fence(&self, engine: Engine, dxgk_fence: u32, virtio_fence: u64) -> Result<(), NtStatus> {
+        if !self.data.fence.exists(virtio_fence) {
+            error!("{}: unknown virtio fence {}", function!(), virtio_fence);
+            return Err(NtStatus(STATUS::INVALID_PARAMETER));
+        }
+
         self.data.engines[engine.node_ordinal() as usize].submit(dxgk_fence);
 
         if self.data.fence.query(virtio_fence) {
@@ -2090,6 +2099,8 @@ impl GpuChannel {
             self.data.fence_submissions.lock().push(FenceSubmission::new(engine, dxgk_fence, virtio_fence));
         }
         self.kick();
+
+        Ok(())
     }
 
     pub fn submit_preemption(&self, engine: Engine, preemption_fence: u32) {

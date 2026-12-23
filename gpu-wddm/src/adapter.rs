@@ -2590,8 +2590,7 @@ impl Adapter {
                 },
                 CommandBody::Fence(virtio_fence) => {
                     trace!("{}: engine {:?}, dxgk_fence {}, virtio_fence {}", function!(), engine, fence, virtio_fence);
-                    chan.submit_fence(engine, fence, virtio_fence);
-                    Ok(())
+                    chan.submit_fence(engine, fence, virtio_fence)
                 },
                 _ => {
                     error!("{}: command validation failed: unsupported type: {:?}", function!(), hdr);
