@@ -56,6 +56,7 @@ use alloc::{
 
 use bitflags::bitflags;
 use smallvec::SmallVec;
+use smallbitvec::SmallBitVec;
 use pin_init::*;
 use zerocopy::*;
 use crossbeam_queue::*;
@@ -85,6 +86,7 @@ use crate::allocation::*;
 use crate::command::{*, Command};
 use crate::device::{Context, HwQueue};
 use crate::vidpn::VidPnOutput;
+use crate::virgl::VirglFlags;
 
 use crate::map_virtio_error;
 use crate::function;
@@ -229,25 +231,28 @@ impl SyncEvent {
 }
 
 #[derive(Clone, Debug)]
-pub struct AllocationsBatch(SmallVec<[Arc<DeviceSpecificAllocation>; 2]>);
+pub struct AllocationsBatch(SmallVec<[Arc<DeviceSpecificAllocation>; 2]>, SmallBitVec);
 
 impl AllocationsBatch {
-    pub fn new(allocations: SmallVec<[Arc<DeviceSpecificAllocation>; 2]>) -> Self {
-        Self(allocations)
+    pub fn new(allocations: SmallVec<[Arc<DeviceSpecificAllocation>; 2]>, written: SmallBitVec) -> Self {
+        Self(allocations, written)
     }
 }
 
 impl Drop for AllocationsBatch {
     fn drop(&mut self) {
-        for alloc in &*self.0 {
+        debug_assert!(self.0.len() == self.1.len());
+
+        for (i, (alloc, written)) in self.0.iter().zip(self.1.iter()).enumerate() {
             let device = alloc.device.upgrade().unwrap();
 
             if let Some(alloc) = alloc.alloc.upgrade() {
                 trace!("{}: marking {:?} free", function!(), alloc);
+                // If this command wrote something to a primary, we might need to flush it on next vsync
+                if written {
+                    alloc.mark_dirty();
+                }
                 alloc.mark_free();
-                //if true {
-                //    alloc.debug_print_attached_pages(device.dxgk_interface());
-                //}
             } else {
                 error!("{}: trying to drop already freed allocation", function!());
             }
@@ -301,7 +306,7 @@ enum Callback<const MAX_INLINE: usize> {
     //AsyncCallback(dyn FnOnce() -> ()),
     // Async(...),
 }
-const _: () = assert!(size_of::<Callback<128>>() == 32);
+const _: () = assert!(size_of::<Callback<128>>() == 40);
 
 impl<const MAX_INLINE: usize> Callback<MAX_INLINE> {
     fn as_dma_completed(&self) -> Option<(Engine, u32)> {
@@ -1834,6 +1839,7 @@ impl GpuChannel {
 
     pub fn resource_create_3d(&self, info: &Allocate3d) -> Result<NonZero<u32>, NtStatus> {
         let resource_id = self.next_resource_id().ok_or(STATUS::NO_MEMORY)?;
+        let flags = VirglFlags::from_bits_retain(info.flags).host_bits();
         let cmd = gpu::CmdResourceCreate3D {
             header: self.new_header(gpu::Command::RESOURCE_CREATE_3D, true, None, None),
             resource_id: resource_id.get(),
@@ -1846,7 +1852,7 @@ impl GpuChannel {
             array_size: info.array_size,
             last_level: info.last_level,
             nr_samples: info.nr_samples,
-            flags: info.flags,
+            flags,
             _padding: 0,
         };
 
@@ -1979,20 +1985,6 @@ impl GpuChannel {
 
         Ok(())
     }
-
-    /*
-    pub fn resource_flush(&self, id: NonZero<u32>, rect: gpu::Rect) -> Result<(), NtStatus> {
-        let cmd = gpu::ResourceFlush {
-            header: self.new_header(gpu::Command::RESOURCE_FLUSH, false, None, None),
-            resource_id: id.get(),
-            rect,
-            _padding: 0,
-        };
-        self.control.request_async::<_, gpu::CtrlHeader>(cmd, Callback::None)?;
-
-        Ok(())
-    }
-    */
 
     pub fn resource_flush_and_vsync(&self, id: NonZero<u32>, rect: gpu::Rect, scanout_id: u32, addr: u64) -> Result<(), NtStatus> {
         let cmd = gpu::ResourceFlush {

@@ -31,6 +31,7 @@ use wdk::{
 };
 
 use smallvec::SmallVec;
+use smallbitvec::SmallBitVec;
 
 use crate::adapter::*;
 use crate::uapi::*;
@@ -64,10 +65,11 @@ pub struct CommandDmaPrivate {
     pub tag: u64,
     pub commands: SmallVec<[Command; 3]>,
     pub allocations: SmallVec<[Arc<DeviceSpecificAllocation>; 2]>,
+    pub written: SmallBitVec,
 }
 
 // Max available space is 128 right now
-const _: () = assert!(size_of::<CommandDmaPrivate>() == 112);
+const _: () = assert!(size_of::<CommandDmaPrivate>() == 120);
 
 impl Default for CommandDmaPrivate {
     fn default() -> Self {
@@ -76,6 +78,7 @@ impl Default for CommandDmaPrivate {
             tag: crate::VIRTIO_GPU_INVALID_TAG,
             commands: SmallVec::new(),
             allocations: SmallVec::new(),
+            written: SmallBitVec::new(),
         }
     }
 }
@@ -86,6 +89,7 @@ impl CommandDmaPrivate {
             tag: VIRTIO_GPU_COMMAND_DMA_PRIVATE_TAG,
             commands: SmallVec::new(),
             allocations: SmallVec::new(),
+            written: SmallBitVec::new(),
         }
     }
 
@@ -97,7 +101,8 @@ impl CommandDmaPrivate {
     //    }
     //}
 
-    pub fn attach_allocation(&mut self, alloc: Arc<DeviceSpecificAllocation>) {
+    pub fn attach_allocation(&mut self, alloc: Arc<DeviceSpecificAllocation>, written: bool) {
+        self.written.push(written);
         self.allocations.push(alloc);
     }
 }

@@ -1079,7 +1079,16 @@ bitflags! {
         const MAP_PERSISTENT = 1u32 << 1;
         const MAP_COHERENT   = 1u32 << 2;
 
+        /* Driver-internal value */
+        const SHARED_PRIMARY = 1u32 << 31;
+
         const _ = !0;
+    }
+}
+
+impl VirglFlags {
+    pub fn host_bits(&self) -> u32 {
+        (*self - Self::SHARED_PRIMARY).bits()
     }
 }
 

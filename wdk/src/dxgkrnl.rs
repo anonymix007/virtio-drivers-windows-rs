@@ -1057,10 +1057,10 @@ impl DXGK_SETVIDPNSOURCEADDRESS_FLAGS {
     pub fn IndependentFlipExclusive(&self) -> bool {
         unsafe { self.__bindgen_anon_1.__bindgen_anon_1.IndependentFlipExclusive() != 0 }
     }
-    //#[inline]
-    //pub fn MoveFlip(&self) -> bool {
-    //    unsafe { self.__bindgen_anon_1.__bindgen_anon_1.MoveFlip() != 0 }
-    //}
+    #[inline]
+    pub fn MoveFlip(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.MoveFlip() != 0 }
+    }
 }
 
 impl fmt::Debug for DXGK_SETVIDPNSOURCEADDRESS_FLAGS {
@@ -1087,7 +1087,7 @@ impl fmt::Debug for DXGK_SETVIDPNSOURCEADDRESS_FLAGS {
         write_flag!("FlipStereoPreferRight", self.FlipStereoPreferRight());
         write_flag!("SharedPrimaryTransition", self.SharedPrimaryTransition());
         write_flag!("IndependentFlipExclusive", self.IndependentFlipExclusive());
-        //write_flag!("MoveFlip", self.MoveFlip());
+        write_flag!("MoveFlip", self.MoveFlip());
 
         write!(f, "({:x})", unsafe { self.__bindgen_anon_1.Value })
     }

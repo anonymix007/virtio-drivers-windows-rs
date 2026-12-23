@@ -52,6 +52,7 @@ mod logger;
 mod uapi;
 mod queue;
 mod init_option;
+mod atomic_weak;
 mod device;
 mod allocation;
 mod command;
@@ -811,7 +812,7 @@ unsafe extern "C" fn get_standard_allocation_driver_data(adapter: HANDLE, standa
             let format = VirglFormat::from(surface_data.Format);
             /* All supported formats are 32-bit for now */
             let size = (w as u64) * (h as u64) * 4;
-            let flags = VirglFlags::empty();
+            let flags = VirglFlags::SHARED_PRIMARY;
             //warn!("{}: {:?} / {:?}", function!(), surface_data, format);
 
             (w, h, size, format.into(), flags.bits())

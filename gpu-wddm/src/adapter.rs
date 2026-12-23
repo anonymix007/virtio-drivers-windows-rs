@@ -52,6 +52,7 @@ use bitflags::*;
 use pin_init::*;
 use zerocopy::*;
 use smallvec::*;
+use smallbitvec::SmallBitVec;
 use hashbrown::*;
 
 use tagged::*;
@@ -98,6 +99,7 @@ use crate::command::*;
 use crate::allocation::*;
 use crate::vidpn::*;
 use crate::process::*;
+use crate::atomic_weak::AtomicWeak;
 use crate::virgl::VirglResourceLayout;
 use crate::{
     slice_from_raw_parts,
@@ -1792,6 +1794,7 @@ impl Adapter {
                 addrs,
                 num_scanouts,
                 flipq,
+                shared_primaries: [const { AtomicWeak::none() }; 16],
                 vsync_enabled,
                 vsync_timestamp: AtomicI64::new(0),
                 chan,
@@ -2431,9 +2434,9 @@ impl Adapter {
             //}
         };
 
-        let (commands, allocations) = if let Some(dma_priv) = <CommandDmaPrivate as TaggedExt>::from_handle_silent_mut(priv_ptr) {
-            let CommandDmaPrivate {commands, allocations, ..} = core::mem::take(dma_priv);
-            (commands, allocations)
+        let (commands, allocations, written) = if let Some(dma_priv) = <CommandDmaPrivate as TaggedExt>::from_handle_silent_mut(priv_ptr) {
+            let CommandDmaPrivate {commands, allocations, written, ..} = core::mem::take(dma_priv);
+            (commands, allocations, written)
         } else {
             if !submit_command.Flags.Paging() {
                 error!("{}: invalid dma private data for submit {:?}", function!(), submit_command);
@@ -2465,14 +2468,14 @@ impl Adapter {
             //}
 
             let alloc_batch = if allocations.len() > 0 {
-                Some(AllocationsBatch::new(allocations))
+                Some(AllocationsBatch::new(allocations, written))
             } else {
                 None
             };
 
             chan.submit_command(engine, fence, &cmd, alloc_batch)?;
         } else {
-            chan.submit_command_batch(engine, fence, &commands, AllocationsBatch::new(allocations))?;
+            chan.submit_command_batch(engine, fence, &commands, AllocationsBatch::new(allocations, written))?;
         }
 
         Ok(())
@@ -2576,9 +2579,9 @@ impl Adapter {
 
         let kernel_submission = submit_command.Flags.Paging() || submit_command.Flags.Present();
 
-        let (commands, allocations) = if kernel_submission && let Some(dma_priv) = <CommandDmaPrivate as TaggedExt>::from_handle_silent_mut(submit_command.pDmaBufferPrivateData) {
-            let CommandDmaPrivate {commands, allocations, ..} = core::mem::take(dma_priv);
-            (commands, allocations)
+        let (commands, allocations, written) = if kernel_submission && let Some(dma_priv) = <CommandDmaPrivate as TaggedExt>::from_handle_silent_mut(submit_command.pDmaBufferPrivateData) {
+            let CommandDmaPrivate {commands, allocations, written, ..} = core::mem::take(dma_priv);
+            (commands, allocations, written)
         } else if let Some(submit_usermode) = <SubmitCommand as TaggedExt>::from_handle_silent(submit_command.pDmaBufferPrivateData) {
             return self.validate_submit_command(submit_usermode, submit_command.DmaBufferUmdPrivateDataSize as _).and_then(|(hdr, body)| match body {
                 CommandBody::Submit(data) => {
@@ -2636,14 +2639,14 @@ impl Adapter {
             //}
 
             let alloc_batch = if allocations.len() > 0 {
-                Some(AllocationsBatch::new(allocations))
+                Some(AllocationsBatch::new(allocations, written))
             } else {
                 None
             };
 
             chan.submit_command(engine, fence, &cmd, alloc_batch)?;
         } else {
-            chan.submit_command_batch(engine, fence, &commands, AllocationsBatch::new(allocations))?;
+            chan.submit_command_batch(engine, fence, &commands, AllocationsBatch::new(allocations, written))?;
         }
 
         Ok(())
