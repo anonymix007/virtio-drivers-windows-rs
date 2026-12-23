@@ -2503,7 +2503,9 @@ impl Adapter {
             debug!("{}: engine {:?} max simultaneously running commands: {}", function!(), engine, simultaneously_running_commands);
         }
 
-        let (commands, allocations) = if let Some(dma_priv) = <CommandDmaPrivate as TaggedExt>::from_handle_silent_mut(submit_command.pDmaBufferPrivateData) {
+        let kernel_submission = submit_command.Flags.Paging() || submit_command.Flags.Present();
+
+        let (commands, allocations) = if kernel_submission && let Some(dma_priv) = <CommandDmaPrivate as TaggedExt>::from_handle_silent_mut(submit_command.pDmaBufferPrivateData) {
             let CommandDmaPrivate {commands, allocations, ..} = core::mem::take(dma_priv);
             (commands, allocations)
         } else if let Some(submit_usermode) = <SubmitCommand as TaggedExt>::from_handle_silent(submit_command.pDmaBufferPrivateData) {
@@ -2592,11 +2594,16 @@ impl Adapter {
             }
         } else {
             let tag = Tag::from_handle(submit_command.pDmaBufferPrivateData);
-            if submit_command.Flags.Paging() {
+
+            if !kernel_submission {
+                error!("{}: invalid dma private data for userspace submision {:?}: {:?}", function!(), submit_command, tag);
+                return Err(NtStatus(STATUS::INVALID_PARAMETER));
+            } else if submit_command.Flags.Paging() {
                 debug!("{}: invalid dma private data for submit {:?}: {:?}", function!(), submit_command, tag);
             } else {
                 error!("{}: invalid dma private data for submit {:?}: {:?}", function!(), submit_command, tag);
             }
+
             chan.submit_command(engine, fence, &Command::nop(), None)?;
             return Ok(())
         };
