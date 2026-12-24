@@ -1565,6 +1565,9 @@ impl Adapter {
 
         let pci_bars = map_virtio_pci_error!(pci_root.bars(device_function))?;
 
+        // Before they are mapped, so that a failure unmaps those that already are
+        pci_root.configuration_access.pci_bars = pci_bars;
+
         for i in 0..pci_bars.len() {
             if pci_bars[i].is_none() {
                 continue;
@@ -1586,8 +1589,6 @@ impl Adapter {
                 MAPPED_BARS[i].map(&pci_root.configuration_access, bar)?;
             }
         }
-
-        pci_root.configuration_access.pci_bars = pci_bars;
 
         let full_descriptors = {
             let ptr = unsafe { (*device_info.TranslatedResourceList).List.as_ptr() };

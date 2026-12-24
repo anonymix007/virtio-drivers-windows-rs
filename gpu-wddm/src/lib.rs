@@ -363,6 +363,8 @@ unsafe extern "C" fn start_device(adapter: HANDLE, start_info: *mut DXGK_START_I
         }
         Err(status) => {
             error!("{}: failed to start device: {:?}", function!(), status);
+            // dxgkrnl does not stop a device that failed to start
+            let _ = gpu.stop();
             status.0
         },
     }.to_u32()
