@@ -1640,40 +1640,40 @@ impl VidPnOutput {
         Ok(())
     }
 
-    pub fn update_cursor_bgra(&self, scanout: u32, chan: &GpuChannel, y_hot: u32, x_hot: u32, pixels: &[u8], stride: usize) -> Result<(), NtStatus> {
+    pub fn update_cursor_bgra(&self, scanout: u32, chan: &GpuChannel, x_hot: u32, y_hot: u32, pixels: &[u8], stride: usize) -> Result<(), NtStatus> {
         self.async_cursor_transfer.wait_exp(chan, Some(1_000))?;
         let mut cursor = self.cursor.lock();
 
         if let Some(cursor) = cursor.as_mut() {
             cursor.set_hotspot(x_hot, y_hot);
         } else {
-            *cursor = Some(Cursor::try_new(chan, 64, 64, y_hot, x_hot, 0, 0)?);
+            *cursor = Some(Cursor::try_new(chan, 64, 64, x_hot, y_hot, 0, 0)?);
         }
         cursor.as_mut().unwrap().write_bgra(pixels, stride);
         cursor.as_ref().unwrap().transfer_and_update_async(chan, &self.async_cursor_transfer, scanout)
     }
 
-    pub fn update_cursor_mono(&self, scanout: u32, chan: &GpuChannel, y_hot: u32, x_hot: u32, mask: &[u8], stride: usize) -> Result<(), NtStatus> {
+    pub fn update_cursor_mono(&self, scanout: u32, chan: &GpuChannel, x_hot: u32, y_hot: u32, mask: &[u8], stride: usize) -> Result<(), NtStatus> {
         self.async_cursor_transfer.wait_exp(chan, Some(1_000))?;
         let mut cursor = self.cursor.lock();
 
         if let Some(cursor) = cursor.as_mut() {
             cursor.set_hotspot(x_hot, y_hot);
         } else {
-            *cursor = Some(Cursor::try_new(chan, 64, 64, y_hot, x_hot, 0, 0)?);
+            *cursor = Some(Cursor::try_new(chan, 64, 64, x_hot, y_hot, 0, 0)?);
         }
         cursor.as_mut().unwrap().write_mono(mask, stride);
         cursor.as_ref().unwrap().transfer_and_update_async(chan, &self.async_cursor_transfer, scanout)
     }
 
-    pub fn update_cursor_masked_color(&self, scanout: u32, chan: &GpuChannel, y_hot: u32, x_hot: u32, masked_color: &[u8], stride: usize) -> Result<(), NtStatus> {
+    pub fn update_cursor_masked_color(&self, scanout: u32, chan: &GpuChannel, x_hot: u32, y_hot: u32, masked_color: &[u8], stride: usize) -> Result<(), NtStatus> {
         self.async_cursor_transfer.wait_exp(chan, Some(1_000))?;
         let mut cursor = self.cursor.lock();
 
         if let Some(cursor) = cursor.as_mut() {
             cursor.set_hotspot(x_hot, y_hot);
         } else {
-            *cursor = Some(Cursor::try_new(chan, 64, 64, y_hot, x_hot, 0, 0)?);
+            *cursor = Some(Cursor::try_new(chan, 64, 64, x_hot, y_hot, 0, 0)?);
         }
         cursor.as_mut().unwrap().write_masked_color(masked_color, stride);
         cursor.as_ref().unwrap().transfer_and_update_async(chan, &self.async_cursor_transfer, scanout)
