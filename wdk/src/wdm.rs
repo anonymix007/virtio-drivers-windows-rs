@@ -479,13 +479,13 @@ impl<T: Send> Drop for ExTimer<T> {
     fn drop(&mut self) {
         self.cancel();
 
-        drop(unsafe { Box::from_raw(self.1) });
-
         assert_irql!(<= APC_LEVEL);
         unsafe {
             let mut parameters = core::mem::zeroed();
             ExDeleteTimer(self.0, true as _, true as _, &mut parameters as *mut _);
         }
+
+        drop(unsafe { Box::from_raw(self.1) });
     }
 }
 
