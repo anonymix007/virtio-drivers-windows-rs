@@ -117,19 +117,21 @@ impl QueryBuffer {
             size: (PAGE_SIZE * Self::N_PAGES) as _,
         };
 
-        let id = device.chan.resource_create_3d(&alloc_3d)?;
+        let ctx_id = device.context_virgl().ok_or(STATUS::REINITIALIZATION_NEEDED)?.0;
         let buf = Box::<[u8], _>::try_new_zeroed_slice_in(alloc_3d.size as usize, AlignedAlloc)?;
         let buf = unsafe { buf.assume_init() };
 
-        let ctx_id = device.context_virgl().ok_or(STATUS::REINITIALIZATION_NEEDED)?.0;
-
-        device.chan.context_attach_resource(ctx_id, id)?;
+        let id = device.chan.resource_create_3d(&alloc_3d)?;
 
         let mut cmd_data = [0u8; size_of::<gpu::ResourceAttachBacking>() + size_of::<gpu::MemEntry>() * Self::N_PAGES as usize];
         assert_eq!(Command::attach_backing_dma_len(Self::N_PAGES as _), size_of_val(&cmd_data));
 
-        let cmd = Command::attach_backing_box(&device.chan, id, &buf, &mut cmd_data);
-        device.chan.submit_command_sync(&cmd)?;
+        device.chan.context_attach_resource(ctx_id, id).and_then(|_| {
+            let cmd = Command::attach_backing_box(&device.chan, id, &buf, &mut cmd_data);
+            device.chan.submit_command_sync(&cmd)
+        }).inspect_err(|_| {
+            let _ = device.chan.resource_unref(id);
+        })?;
 
         // TODO: this should be stored as owned DeviceSpecific allocation maybe?
 
