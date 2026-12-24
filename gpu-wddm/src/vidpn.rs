@@ -1147,6 +1147,24 @@ impl FlipTimer {
         Ok(self.timer.start_periodic(timeout, true)?)
     }
 
+    pub fn scan_line(&self, height: u32) -> Option<u32> {
+        let vsync_period = NtTime::fps(FPS).0.unwrap();
+
+        // Just like in VirtualBox (RIP), vblank is 10% of vsync interval
+        let vblank_start = vsync_period * 9 / 10;
+
+        let (now_ts, freq) = ke_query_performance_counter();
+        let now = NtTime::performance_counter(now_ts, freq).0?;
+        let next_vsync = self.inner.vsync_timestamp.load(Ordering::Acquire);
+
+        let position = (now - next_vsync).rem_euclid(vsync_period);
+        if position <= vblank_start {
+            Some((position * height as i64 / vblank_start) as u32)
+        } else {
+            None
+        }
+    }
+
     pub fn stop(&self) -> Result<(), NtStatus> {
         self.inner.vsync_timestamp.store(0, Ordering::Release);
         self.timer.cancel();

@@ -3036,6 +3036,13 @@ impl Adapter {
         Ok(())
     }
 
+    pub fn get_scan_line(&self, scanout: u32) -> Result<Option<u32>, NtStatus> {
+        let state = check_state!(self)?;
+        let output = state.outputs[scanout as usize].as_ref().ok_or(STATUS::INVALID_PARAMETER)?;
+        let height = output.modes[output.current_mode.unwrap_or(0)].height;
+        Ok(self.flip_timer.as_ref().and_then(|flip_timer| flip_timer.scan_line(height)))
+    }
+
     pub fn num_scanouts(&self) -> Result<u8, NtStatus> {
         trace!("{}", function!());
 
