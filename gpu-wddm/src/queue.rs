@@ -955,6 +955,12 @@ impl<const Q: u16, const SIZE: usize, const IN: usize, const OUT: usize> Queue<Q
             return Ok(None);
         };
 
+        // A command takes a descriptor for its input and one for its output, unless the device supports indirect ones
+        if self.queue.available_desc() < 2 {
+            self.free.push(i).unwrap();
+            return Ok(None);
+        }
+
         let Some(buffer) = self.chan.0.pop() else {
             self.free.push(i).unwrap();
             return Ok(None);
@@ -2452,14 +2458,17 @@ impl QueueHandler {
                 },
             };
 
-            if self.control.queue.available_desc() == 0 {
+            if self.control.queue.available_desc() < 2 {
                 self.pci_transport.notify(gpu::QUEUE_TRANSMIT);
                 self.control.handle_responses(&chan);
+                // Try to submit more queued requests, hopefully there's some place now
+                self.control.handle_requests(&mut self.pci_transport);
             }
 
-            if self.cursor.queue.available_desc() == 0 {
+            if self.cursor.queue.available_desc() < 2 {
                 self.pci_transport.notify(gpu::QUEUE_CURSOR);
                 self.cursor.handle_responses(&chan);
+                self.cursor.handle_requests(&mut self.pci_transport);
             }
 
             chan.data.handle_fence_submissions();
