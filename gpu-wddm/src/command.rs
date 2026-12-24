@@ -392,7 +392,7 @@ impl Command {
             slice_from_raw_parts_mut(addr, n_pages)
         };
 
-        let phys_pages = &mdl.physical_pages()[offset..];
+        let phys_pages = &mdl.physical_pages()[offset..offset + n_pages];
         for (i, phys_page) in phys_pages.iter().enumerate() {
             entries[i] = gpu::MemEntry {
                 addr: phys_page * (PAGE_SIZE as u64),
