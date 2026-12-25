@@ -1395,7 +1395,7 @@ struct GpuData {
 }
 
 impl GpuData {
-    fn new(interface: DxgkInterface, shmem: VirtioCapabilityInfo) -> impl Init<Self, NtStatus> {
+    fn new(interface: DxgkInterface, shmem: VirtioCapabilityInfo) -> impl Init<Self> {
         let shmem_pages = (shmem.length / (PAGE_SIZE as u64)) as u32;
 
         init!(Self {
@@ -1419,7 +1419,7 @@ impl GpuData {
                 suspend_queue: SegQueue::new(),
             }),
             fence_submissions: SpinMutex::new(SmallVec::new()),
-        }? NtStatus)
+        })
     }
 
     fn notify_hw_queue(&self, hw_queue: Arc<HwQueue>, fence: u64) {
@@ -2361,7 +2361,15 @@ impl QueueHandler {
         let event_idx = negotiated_features.contains(gpu::Features::RING_EVENT_IDX);
 
         init_scope(move || {
-            let data = Arc::try_init(GpuData::new(interface, shmem))?;
+            let mut data = Arc::try_new_uninit()?;
+
+            // TODO: wouldn't it be nice to have InPlaceWrite for Arc?
+            let init = GpuData::new(interface, shmem);
+            let data = unsafe {
+
+                init.__init(Arc::get_mut(&mut data).unwrap().as_mut_ptr());
+                data.assume_init()
+            };
 
             Ok(init!(Self {
                 control <- ControlQueue::new(&mut pci_transport, access_platform, indirect, event_idx),
