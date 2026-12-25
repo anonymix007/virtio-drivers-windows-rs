@@ -93,6 +93,16 @@ impl VirtioContext {
     }
 }
 
+#[repr(C, align(128))]
+struct StackCommand([u8; 128]);
+
+impl StackCommand {
+    const fn new() -> Self {
+        const { assert!(size_of::<Self>() == align_of::<Self>()) };
+        Self([0; _])
+    }
+}
+
 struct QueryBuffer {
     id: NonZero<u32>,
     buf: AlignedBox<[u8]>,
@@ -123,11 +133,11 @@ impl QueryBuffer {
 
         let id = device.chan.resource_create_3d(&alloc_3d)?;
 
-        let mut cmd_data = [0u8; size_of::<gpu::ResourceAttachBacking>() + size_of::<gpu::MemEntry>() * Self::N_PAGES as usize];
-        assert_eq!(Command::attach_backing_dma_len(Self::N_PAGES as _), size_of_val(&cmd_data));
+        const _: () = assert!(size_of::<gpu::ResourceAttachBacking>() + size_of::<gpu::MemEntry>() * QueryBuffer::N_PAGES as usize <= size_of::<StackCommand>());
+        let mut cmd_data = StackCommand::new();
 
         device.chan.context_attach_resource(ctx_id, id).and_then(|_| {
-            let cmd = Command::attach_backing_box(&device.chan, id, &buf, &mut cmd_data);
+            let cmd = Command::attach_backing_box(&device.chan, id, &buf, &mut cmd_data.0);
             device.chan.submit_command_sync(&cmd)
         }).inspect_err(|_| {
             let _ = device.chan.resource_unref(id);
@@ -268,10 +278,10 @@ impl Device {
             query.as_ref().unwrap()
         };
 
-        let mut cmd_data = [0u8; size_of::<gpu::CmdSubmit3D>() + size_of::<VirglGetResourceLayout>()];
-        assert_eq!(Command::virgl_get_resource_layout_dma_len(), size_of_val(&cmd_data));
+        const _: () = assert!(size_of::<gpu::CmdSubmit3D>() + size_of::<VirglGetResourceLayout>() <= size_of::<StackCommand>());
+        let mut cmd_data = StackCommand::new();
 
-        let cmd = Command::virgl_get_resource_layout(&self.chan, ctx_id, query.id, target, None, &mut cmd_data);
+        let cmd = Command::virgl_get_resource_layout(&self.chan, ctx_id, query.id, target, None, &mut cmd_data.0);
         self.chan.submit_command_sync(&cmd)?;
 
         let layout = VirglResourceLayout::read_from_prefix(query.buf.as_ref()).unwrap().0;
