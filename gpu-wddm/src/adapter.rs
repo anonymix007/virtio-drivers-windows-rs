@@ -2200,6 +2200,7 @@ impl Adapter {
                 let mut command_offset = 0;
                 let cmd = exec_buffer.command_slice(priv_size);
 
+                // TODO: deduplicate with validate_submit_command
                 let (hdr, _) = CommandHeaderRaw::ref_from_prefix(cmd).map_err(|e| {
                     error!("{}: failed to read raw command header: {:?}", function!(), e);
                     STATUS::INVALID_PARAMETER
@@ -2475,6 +2476,71 @@ impl Adapter {
         Ok(())
     }
 
+    fn validate_submit_command<'a>(&self, submit_usermode: &'a SubmitCommand, priv_size: usize) -> Result<(CommandHeader, CommandBody<'a>), NtStatus> {
+        let mut command_offset = 0;
+        let cmd = submit_usermode.command_slice(priv_size);
+
+        let (hdr, _) = CommandHeaderRaw::ref_from_prefix(cmd).map_err(|e| {
+            error!("{}: failed to read raw command header: {:?}", function!(), e);
+            STATUS::INVALID_PARAMETER
+        })?;
+        command_offset += size_of::<CommandHeaderRaw>();
+
+        let hdr = hdr.try_as_hdr().map_err(|e| {
+            error!("{}: command validation failed: {}", function!(), e);
+            STATUS::INVALID_PARAMETER
+        })?;
+
+        if hdr.shadow_virgl() {
+            error!("{}: command validation failed: shadow virgl from usermode is not supported", function!());
+            return Err(NtStatus(STATUS::INVALID_PARAMETER));
+        }
+
+        let body = hdr.command_slice().map_err(|e| {
+            error!("{}: command validation failed: {}", function!(), e);
+            STATUS::INVALID_PARAMETER
+        })?;
+
+        command_offset += hdr.size as usize;
+
+        /*
+        if command_offset < cmd.len() {
+            let sync_info_bytes = &cmd[command_offset..];
+            let (h, sync_info, f) = unsafe { sync_info_bytes.align_to::<u32>() };
+            if h.len() > 0 || f.len() > 0 {
+                warn!("{}: command validation failed: unaligned sync info: before {}, after {}", function!(), h.len(), f.len());
+            }
+            if sync_info.len() < 2 {
+                warn!("{}: command validation failed: sync info does not have at least a header: {}", function!(), sync_info.len());
+                return Err(NtStatus(STATUS::INVALID_PARAMETER));
+            }
+            let in_count = sync_info[0] as usize;
+            let out_count = sync_info[1] as usize;
+            if sync_info.len() < 2 + in_count + out_count {
+                warn!("{}: command validation failed: sync info does not have enough syncs: {} < 2 + {} + {}", function!(), sync_info.len(),  in_count, out_count);
+                return Err(NtStatus(STATUS::INVALID_PARAMETER));
+            }
+            let syncs = &sync_info[2..];
+            let in_syncs = &syncs[0..in_count];
+            let out_syncs = &sync_info[in_count..in_count + out_count];
+
+            //info!("{}: fence {}: in {:X?}", function!(), fence, in_syncs);
+            //info!("{}: fence {}: out {:X?}", function!(), fence, out_syncs);
+
+            command_offset += sync_info.len() * size_of::<u32>();
+        }
+        */
+
+        // TODO: might want to introduce CommandId::AllocationList for KMD implicit sync
+        // Though it's probably cleaner to handle it in UMD instead
+        if command_offset != cmd.len() {
+            error!("{}: command validation failed: too many commands", function!());
+            return Err(NtStatus(STATUS::INVALID_PARAMETER));
+        }
+
+        return Ok((*hdr, body));
+    }
+
     pub fn submit_command_virtual(&self, submit_command: &DXGKARG_SUBMITCOMMANDVIRTUAL) -> Result<(), NtStatus> {
         let state = check_state!(self)?;
         let chan = &state.queue_handler.chan;
@@ -2512,70 +2578,7 @@ impl Adapter {
             let CommandDmaPrivate {commands, allocations, written, ..} = core::mem::take(dma_priv);
             (commands, allocations, written)
         } else if let Some(submit_usermode) = <SubmitCommand as TaggedExt>::from_handle_silent(submit_command.pDmaBufferPrivateData) {
-            let priv_size = submit_command.DmaBufferUmdPrivateDataSize as usize;
-
-            let mut command_offset = 0;
-            let cmd = submit_usermode.command_slice(priv_size);
-
-            let (hdr, _) = CommandHeaderRaw::ref_from_prefix(cmd).map_err(|e| {
-                error!("{}: failed to read raw command header: {:?}", function!(), e);
-                STATUS::INVALID_PARAMETER
-            })?;
-            command_offset += size_of::<CommandHeaderRaw>();
-
-            let hdr = hdr.try_as_hdr().map_err(|e| {
-                error!("{}: command validation failed: {}", function!(), e);
-                STATUS::INVALID_PARAMETER
-            })?;
-
-            if hdr.shadow_virgl() {
-                error!("{}: command validation failed: shadow virgl from usermode is not supported", function!());
-                return Err(NtStatus(STATUS::INVALID_PARAMETER));
-            }
-
-            let body = hdr.command_slice().map_err(|e| {
-                error!("{}: command validation failed: {}", function!(), e);
-                STATUS::INVALID_PARAMETER
-            })?;
-
-            command_offset += hdr.size as usize;
-
-            /*
-            if command_offset < cmd.len() {
-                let sync_info_bytes = &cmd[command_offset..];
-                let (h, sync_info, f) = unsafe { sync_info_bytes.align_to::<u32>() };
-                if h.len() > 0 || f.len() > 0 {
-                    warn!("{}: command validation failed: unaligned sync info: before {}, after {}", function!(), h.len(), f.len());
-                }
-                if sync_info.len() < 2 {
-                    warn!("{}: command validation failed: sync info does not have at least a header: {}", function!(), sync_info.len());
-                    return Err(NtStatus(STATUS::INVALID_PARAMETER));
-                }
-                let in_count = sync_info[0] as usize;
-                let out_count = sync_info[1] as usize;
-                if sync_info.len() < 2 + in_count + out_count {
-                    warn!("{}: command validation failed: sync info does not have enough syncs: {} < 2 + {} + {}", function!(), sync_info.len(),  in_count, out_count);
-                    return Err(NtStatus(STATUS::INVALID_PARAMETER));
-                }
-                let syncs = &sync_info[2..];
-                let in_syncs = &syncs[0..in_count];
-                let out_syncs = &sync_info[in_count..in_count + out_count];
-
-                //info!("{}: fence {}: in {:X?}", function!(), fence, in_syncs);
-                //info!("{}: fence {}: out {:X?}", function!(), fence, out_syncs);
-
-                command_offset += sync_info.len() * size_of::<u32>();
-            }
-            */
-
-            // TODO: might want to introduce CommandId::AllocationList for KMD implicit sync
-            // Though it's probably cleaner to handle it in UMD instead
-            if command_offset != cmd.len() {
-                error!("{}: command validation failed: too many commands", function!());
-                return Err(NtStatus(STATUS::INVALID_PARAMETER));
-            }
-
-            match body {
+            return self.validate_submit_command(submit_usermode, submit_command.DmaBufferUmdPrivateDataSize as _).and_then(|(hdr, body)| match body {
                 CommandBody::Submit(data) => {
                     let ctx = ctx.ok_or(STATUS::INVALID_PARAMETER).inspect_err(|e| {
                         let ctx = <Context as TaggedExt>::from_handle(submit_command.hContext);
@@ -2583,24 +2586,28 @@ impl Adapter {
                     })?;
                     debug!("{}: header: {:?}, ring: {:?}, ctx: {}", function!(), hdr, hdr.ring(), ctx);
 
-                    return chan.submit_command_buffer(SubmitCommandCallback::DmaCompleted(engine, fence), ctx, hdr.ring(), data);
+                    chan.submit_command_buffer(SubmitCommandCallback::DmaCompleted(engine, fence), ctx, hdr.ring(), data)
                 },
                 CommandBody::Fence(virtio_fence) => {
                     trace!("{}: engine {:?}, dxgk_fence {}, virtio_fence {}", function!(), engine, fence, virtio_fence);
                     chan.submit_fence(engine, fence, virtio_fence);
-                    return Ok(());
+                    Ok(())
                 },
                 _ => {
                     error!("{}: command validation failed: unsupported type: {:?}", function!(), hdr);
-                    return Err(NtStatus(STATUS::INVALID_PARAMETER));
+                    Err(NtStatus(STATUS::INVALID_PARAMETER))
                 }
-            }
+            }).or_else(|e| {
+                // fence is per engine, so we must mark it as completed here to not block further submissions
+                chan.submit_command(engine, submit_command.SubmissionFenceId, &Command::nop(), None)?;
+
+                Err(e)
+            });
         } else {
             let tag = Tag::from_handle(submit_command.pDmaBufferPrivateData);
 
             if !kernel_submission {
                 error!("{}: invalid dma private data for userspace submision {:?}: {:?}", function!(), submit_command, tag);
-                return Err(NtStatus(STATUS::INVALID_PARAMETER));
             } else if submit_command.Flags.Paging() {
                 debug!("{}: invalid dma private data for submit {:?}: {:?}", function!(), submit_command, tag);
             } else {
@@ -2608,7 +2615,12 @@ impl Adapter {
             }
 
             chan.submit_command(engine, fence, &Command::nop(), None)?;
-            return Ok(())
+
+            if kernel_submission {
+                return Ok(());
+            } else {
+                return Err(NtStatus(STATUS::INVALID_PARAMETER));
+            }
         };
 
         trace!("{}: total {} commands: {:?}, allocations: {:?}", function!(), commands.len(), commands, allocations);
@@ -2664,38 +2676,8 @@ impl Adapter {
         }
 
         let submit_usermode = <SubmitCommand as TaggedExt>::from_handle_silent(submit_command.pDmaBufferPrivateData).ok_or(STATUS::INVALID_PARAMETER)?;
-        let priv_size = submit_command.DmaBufferPrivateDataSize as usize;
 
-        let mut command_offset = 0;
-        let cmd = submit_usermode.command_slice(priv_size);
-
-        let (hdr, _) = CommandHeaderRaw::ref_from_prefix(cmd).map_err(|e| {
-            error!("{}: failed to read raw command header: {:?}", function!(), e);
-            STATUS::INVALID_PARAMETER
-        })?;
-        command_offset += size_of::<CommandHeaderRaw>();
-
-        let hdr = hdr.try_as_hdr().map_err(|e| {
-            error!("{}: command validation failed: {}", function!(), e);
-            STATUS::INVALID_PARAMETER
-        })?;
-
-        if hdr.shadow_virgl() {
-            error!("{}: command validation failed: shadow virgl from usermode is not supported", function!());
-            return Err(NtStatus(STATUS::INVALID_PARAMETER));
-        }
-
-        let body = hdr.command_slice().map_err(|e| {
-            error!("{}: command validation failed: {}", function!(), e);
-            STATUS::INVALID_PARAMETER
-        })?;
-
-        command_offset += hdr.size as usize;
-
-        if command_offset != cmd.len() {
-            error!("{}: command validation failed: too many commands", function!());
-            return Err(NtStatus(STATUS::INVALID_PARAMETER));
-        }
+        let (hdr, body) = self.validate_submit_command(submit_usermode, submit_command.DmaBufferPrivateDataSize as _)?;
 
         match body {
             CommandBody::Submit(data) => {
@@ -2758,6 +2740,7 @@ impl Adapter {
             let cmd = res_priv.command_slice(create_allocation.PrivateDriverDataSize as usize);
 
             if cmd.len() > 0 {
+                // TODO: deduplicate with validate_submit_command
                 let (hdr, _) = CommandHeaderRaw::ref_from_prefix(cmd).map_err(|e| {
                     error!("{}: failed to read raw command header: {:?}", function!(), e);
                     STATUS::INVALID_PARAMETER
