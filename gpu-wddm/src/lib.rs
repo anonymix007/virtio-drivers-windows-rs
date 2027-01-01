@@ -910,6 +910,8 @@ unsafe extern "C" fn build_paging_buffer(adapter: HANDLE, build_paging_buffer: *
 
     //warn!("{}: {:?}", function!(), build_paging_buffer.Operation);
 
+    let chan = gpu.queue_channel().unwrap();
+
     let dmabuf = slice_from_raw_parts_mut(build_paging_buffer.pDmaBuffer as *mut u8, build_paging_buffer.DmaSize as _);
     let result = match build_paging_buffer.Operation {
         DXGK_BUILDPAGINGBUFFER_OPERATION::DXGK_OPERATION_MAP_APERTURE_SEGMENT => {
@@ -941,7 +943,7 @@ unsafe extern "C" fn build_paging_buffer(adapter: HANDLE, build_paging_buffer: *
             }
 
             build_paging_buffer.pDmaBuffer = unsafe { build_paging_buffer.pDmaBuffer.byte_add(needed) };
-            let cmd = Command::attach_backing(&gpu.queue_channel().unwrap(), res_id, mdl, page_offset, n_pages, dmabuf);
+            let cmd = Command::attach_backing(&chan, res_id, mdl, page_offset, n_pages, dmabuf);
 
             trace!("{} ({:?}): writing {:?} to {:?} (resource {}, n_pages {})", function!(), build_paging_buffer.Operation, cmd, build_paging_buffer.pDmaBufferPrivateData, res_id, n_pages);
 
@@ -949,7 +951,7 @@ unsafe extern "C" fn build_paging_buffer(adapter: HANDLE, build_paging_buffer: *
                 dma_priv.commands.push(cmd);
             } else {
                 build_paging_buffer.pDmaBuffer = dmabuf.as_ptr() as _;
-                if let Err(e) = gpu.queue_channel().unwrap().submit_command_sync(&cmd) {
+                if let Err(e) = chan.submit_command_sync(&cmd) {
                     error!("{} ({:?}): failed to submit: {:?}", function!(), build_paging_buffer.Operation, e);
                 }
             }
@@ -982,7 +984,7 @@ unsafe extern "C" fn build_paging_buffer(adapter: HANDLE, build_paging_buffer: *
             }
 
             build_paging_buffer.pDmaBuffer = unsafe { build_paging_buffer.pDmaBuffer.byte_add(needed) };
-            let cmd = Command::detach_backing(&gpu.queue_channel().unwrap(), res_id, dmabuf);
+            let cmd = Command::detach_backing(&chan, res_id, dmabuf);
 
             trace!("{} ({:?}): writing {:?} to {:?} (resource {})", function!(), build_paging_buffer.Operation, cmd, build_paging_buffer.pDmaBufferPrivateData, res_id);
 
@@ -990,7 +992,7 @@ unsafe extern "C" fn build_paging_buffer(adapter: HANDLE, build_paging_buffer: *
                 dma_priv.commands.push(cmd);
             } else {
                 build_paging_buffer.pDmaBuffer = dmabuf.as_ptr() as _;
-                if let Err(e) = gpu.queue_channel().unwrap().submit_command_sync(&cmd) {
+                if let Err(e) = chan.submit_command_sync(&cmd) {
                     error!("{} ({:?}): failed to submit: {:?}", function!(), build_paging_buffer.Operation, e);
                 }
             }
@@ -1105,7 +1107,7 @@ unsafe extern "C" fn build_paging_buffer(adapter: HANDLE, build_paging_buffer: *
                     }
 
                     build_paging_buffer.pDmaBuffer = unsafe { build_paging_buffer.pDmaBuffer.byte_add(needed) };
-                    let Some(cmd) = Command::attach_backing_virtual(&gpu.queue_channel().unwrap(), &alloc, dmabuf) else {
+                    let Some(cmd) = Command::attach_backing_virtual(&chan, &alloc, dmabuf) else {
                         error!("{}: failed to attach backing for {:?}", function!(), alloc);
                         return STATUS::INVALID_PARAMETER.to_u32();
                     };
