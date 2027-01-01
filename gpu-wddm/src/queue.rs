@@ -302,7 +302,7 @@ enum Callback<const MAX_INLINE: usize> {
     DmaCompletedWithAllocations(Engine, u32, AllocationsBatch),
     DmaCompletedBatched(Engine, u32, Arc<AllocationsBatch>),
     DmaCompletedHwQueue(Weak<HwQueue>, u64),
-    VSyncCompleted(u32, u64),
+    VSyncCompleted(u32, Scanout),
     //AsyncCallback(dyn FnOnce() -> ()),
     // Async(...),
 }
@@ -1083,8 +1083,8 @@ impl<const Q: u16, const SIZE: usize, const IN: usize, const OUT: usize> Queue<Q
                 self.mark_free(i);
             },
 
-            Callback::VSyncCompleted(scanout, addr) => {
-                chan.data.notify_vsync_completed(scanout, addr);
+            Callback::VSyncCompleted(scanout, kind) => {
+                chan.data.notify_vsync_completed(scanout, kind);
 
                 self.mark_free(i);
             },
@@ -1435,8 +1435,8 @@ impl GpuData {
         );
     }
 
-    fn notify_vsync_completed(&self, scanout: u32, addr: u64) {
-        let _ = self.interface.notify_interrupt_synchronized(Interrupt::VSyncCompleted(addr, scanout)).inspect_err(|e|
+    fn notify_vsync_completed(&self, scanout: u32, kind: Scanout) {
+        let _ = self.interface.notify_interrupt_synchronized(Interrupt::VSyncCompleted(kind, scanout)).inspect_err(|e|
             error!("{}: failed to notify vsync completed: {:?}", function!(), e)
         );
 
@@ -1986,7 +1986,7 @@ impl GpuChannel {
         Ok(())
     }
 
-    pub fn resource_flush_and_vsync(&self, id: NonZero<u32>, rect: gpu::Rect, scanout_id: u32, addr: u64) -> Result<(), NtStatus> {
+    pub fn resource_flush_and_vsync(&self, id: NonZero<u32>, rect: gpu::Rect, scanout_id: u32, kind: Scanout) -> Result<(), NtStatus> {
         let cmd = gpu::ResourceFlush {
             header: self.new_header(gpu::Command::RESOURCE_FLUSH, false, None, None),
             resource_id: id.get(),
@@ -2002,7 +2002,7 @@ impl GpuChannel {
         }
 
         // TODO: do we even need to defer vsync notifications?
-        match self.control.request_async::<_, gpu::CtrlHeader>(cmd, Callback::VSyncCompleted(scanout_id, addr)) {
+        match self.control.request_async::<_, gpu::CtrlHeader>(cmd, Callback::VSyncCompleted(scanout_id, kind)) {
             Ok(()) => Ok(()),
             Err(e) => {
                 self.data.flips_completed[scanout_id as usize].fetch_max(submitted, Ordering::AcqRel);

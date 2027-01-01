@@ -1206,9 +1206,11 @@ impl fmt::Debug for DXGK_MULTIPLANE_OVERLAY_PLANE2 {
 
 impl fmt::Debug for DXGK_MULTIPLANE_OVERLAY_PLANE3 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OVERLAY_PLANE")
-            .field("PresentId", &self.PresentId)
+        f.debug_struct("OVERLAY_PLANE3")
             .field("LayerIndex", &self.LayerIndex)
+            .field("PresentId", &self.PresentId)
+            .field("InputFlags", &self.InputFlags)
+            .field("OutputFlags", &self.OutputFlags)
             .field("ContextCount", &self.ContextCount)
             .finish()
     }
@@ -1281,6 +1283,47 @@ impl fmt::Debug for DXGK_PLANE_SPECIFIC_INPUT_FLAGS {
         write_flag!("SharedPrimaryTransition", self.SharedPrimaryTransition());
         write_flag!("IndependentFlipExclusive", self.IndependentFlipExclusive());
         write_flag!("FlipImmediateNoTearing", self.FlipImmediateNoTearing());
+
+        write!(f, "({:x})", unsafe { self.__bindgen_anon_1.Value })
+    }
+}
+
+impl DXGK_PLANE_SPECIFIC_OUTPUT_FLAGS {
+    #[inline]
+    pub fn FlipConvertedToImmediate(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.FlipConvertedToImmediate() != 0 }
+    }
+
+    #[inline]
+    pub fn PostPresentNeeded(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.PostPresentNeeded() != 0 }
+    }
+
+    #[inline]
+    pub fn HsyncInterruptCompletion(&self) -> bool {
+        unsafe { self.__bindgen_anon_1.__bindgen_anon_1.HsyncInterruptCompletion() != 0 }
+    }
+}
+
+impl fmt::Debug for DXGK_PLANE_SPECIFIC_OUTPUT_FLAGS {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+
+        macro_rules! write_flag {
+            ($name:expr, $cond:expr) => {
+                if $cond {
+                    if !first {
+                        write!(f, " | ")?;
+                    }
+                    first = false;
+                    write!(f, "{}", $name)?;
+                }
+            };
+        }
+
+        write_flag!("FlipConvertedToImmediate", self.FlipConvertedToImmediate());
+        write_flag!("PostPresentNeeded", self.PostPresentNeeded());
+        write_flag!("HsyncInterruptCompletion", self.HsyncInterruptCompletion());
 
         write!(f, "({:x})", unsafe { self.__bindgen_anon_1.Value })
     }

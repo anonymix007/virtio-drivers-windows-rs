@@ -13,6 +13,7 @@ use core::{
     marker::PhantomPinned,
     sync::{
         atomic::{
+            AtomicU16,
             AtomicU32,
             AtomicU64,
             AtomicI64,
@@ -456,14 +457,20 @@ impl BarMapping {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Scanout {
+    PhysicalAddress(u64),
+    PresentId(u64),
+}
+
 #[derive(Debug)]
 pub enum Interrupt {
     // TODO: can we batch DmaCompleted and DmaFaulted?
     DmaCompleted(Engine, u32),
     DmaPreempted(Engine, u32, u32),
     DmaFaulted(Engine, u32),
-    VSync([Option<PHYSICAL_ADDRESS>; 16]),
-    VSyncCompleted(u64, u32),
+    VSync([Option<Scanout>; 16]),
+    VSyncCompleted(Scanout, u32),
     MonitoredFenceSignaled(Engine),
     SuspendContextCompleted(HANDLE, u64),
 }
@@ -593,6 +600,37 @@ impl DxgkInterface {
             interrupt: Interrupt,
         }
 
+        fn notify_scanout(interface: &DxgkInterface, scanout: u32, kind: Scanout) {
+            let mut interrupt: DXGKARGCB_NOTIFY_INTERRUPT_DATA = unsafe { zeroed() };
+            let mut info: DXGK_MULTIPLANE_OVERLAY_VSYNC_INFO2 = unsafe { zeroed() };
+
+            match kind {
+                Scanout::PhysicalAddress(addr) => {
+                    interrupt.InterruptType = DXGK_INTERRUPT_TYPE::DXGK_INTERRUPT_CRTC_VSYNC;
+
+                    let vsync = unsafe { interrupt.__bindgen_anon_1.CrtcVsync.as_mut() };
+                    vsync.VidPnTargetId = scanout;
+                    vsync.PhysicalAddress = LARGE_INTEGER { QuadPart: addr as _ };
+                },
+                Scanout::PresentId(present_id) => {
+                    interrupt.InterruptType = DXGK_INTERRUPT_TYPE::DXGK_INTERRUPT_CRTC_VSYNC_WITH_MULTIPLANE_OVERLAY2;
+                    let vsync = unsafe { interrupt.__bindgen_anon_1.CrtcVsyncWithMultiPlaneOverlay2.as_mut() };
+
+                    info.PresentId = present_id;
+
+                    let (now, freq) = ke_query_performance_counter();
+
+                    vsync.VidPnTargetId = scanout;
+                    vsync.MultiPlaneOverlayVsyncInfoCount = 1;
+                    vsync.pMultiPlaneOverlayVsyncInfo = &mut info;
+                    vsync.GpuFrequency = freq as _;
+                    vsync.GpuClockCounter = now as _;
+
+                },
+            }
+            interface.notify_interrupt(interrupt);
+        }
+
         extern "C" fn synchronize_routine(context: PVOID) -> BOOLEAN {
             let context = unsafe {
                 transmute::<_, &NotifyContext>(context)
@@ -664,40 +702,22 @@ impl DxgkInterface {
                     context.interface.queue_dpc();
                     true as _
                 },
-                Interrupt::VSync(addrs) => {
+                Interrupt::VSync(scanouts) => {
                     //warn!("{}: vsync-many: {:?}", function!(), ke_query_performance_counter());
 
-                    for (i, addr) in addrs.iter().enumerate() {
-                        let Some(addr) = addr else {
+                    for (scanout, kind) in scanouts.iter().enumerate() {
+                        let Some(kind) = kind else {
                             continue;
                         };
-
-                        //trace!("{}: vsync {} for addr {:x}", function!(), i, unsafe { addr.QuadPart as u64 });
-
-                        let mut interrupt: DXGKARGCB_NOTIFY_INTERRUPT_DATA = unsafe { zeroed() };
-                        interrupt.InterruptType = DXGK_INTERRUPT_TYPE::DXGK_INTERRUPT_CRTC_VSYNC;
-
-                        let vsync = unsafe { interrupt.__bindgen_anon_1.CrtcVsync.as_mut() };
-                        vsync.VidPnTargetId = i as u32;
-                        vsync.PhysicalAddress = *addr;
-
-                        context.interface.notify_interrupt(interrupt);
+                        notify_scanout(context.interface, scanout as _, *kind);
                     }
                     context.interface.queue_dpc();
                     true as _
                 },
 
-                Interrupt::VSyncCompleted(addr, scanout) => {
+                Interrupt::VSyncCompleted(kind, scanout) => {
                     //warn!("{}: vsync-single: {:?}", function!(), ke_query_performance_counter());
-                    let mut interrupt: DXGKARGCB_NOTIFY_INTERRUPT_DATA = unsafe { zeroed() };
-                    interrupt.InterruptType = DXGK_INTERRUPT_TYPE::DXGK_INTERRUPT_CRTC_VSYNC;
-
-                    let vsync = unsafe { interrupt.__bindgen_anon_1.CrtcVsync.as_mut() };
-                    vsync.VidPnTargetId = scanout;
-                    vsync.PhysicalAddress = PHYSICAL_ADDRESS { QuadPart: addr as _ };
-
-                    context.interface.notify_interrupt(interrupt);
-
+                    notify_scanout(context.interface, scanout, kind);
                     context.interface.queue_dpc();
                     true as _
                 },
@@ -1740,9 +1760,6 @@ impl Adapter {
         let display_modes = chan.get_display_info()?;
 
         let mut flipq = [const { None }; 16];
-        let addrs = [const { AtomicU64::new(0) }; 16];
-        let vsync_enabled = AtomicBool::new(false);
-        //let addrs = [const { (AtomicU64::new(0), AtomicPtr::new(null_mut())) }; 16];
 
         let mut system_display_resolution = None;
         for scanout in 0..(num_scanouts as usize) {
@@ -1752,14 +1769,14 @@ impl Adapter {
                 system_display_resolution = Some(preferred_resolution);
             }
 
-            let info = VidPnOutput::new(display_modes[scanout], edid)?;
+            let output = VidPnOutput::new(display_modes[scanout], edid)?;
 
-            debug!("scanout {}: {:?}", scanout, info);
-            for (i, mode) in info.modes.iter().enumerate() {
+            debug!("scanout {}: {:?}", scanout, output);
+            for (i, mode) in output.modes.iter().enumerate() {
                 debug!("mode {}: {:?}", i, mode);
             }
-            flipq[scanout] = Some(info.flipq.clone());
-            state.outputs[scanout] = Some(info);
+            flipq[scanout] = Some(output.flipq.clone());
+            state.outputs[scanout] = Some(output);
         }
 
         state.empty_cursor = Some(Cursor::try_new(&chan, 64, 64, 0, 0, 0, 0)?);
@@ -1791,11 +1808,12 @@ impl Adapter {
 
         if cfg!(feature = "display") {
             let flip_timer = FlipTimer::try_new(FlipTimerContext {
-                addrs,
+                addrs: [const { AtomicU64::new(0) }; 16],
+                addrs_mask: AtomicU16::new(0),
                 num_scanouts,
                 flipq,
                 shared_primaries: [const { AtomicWeak::none() }; 16],
-                vsync_enabled,
+                vsync_enabled: AtomicBool::new(false),
                 vsync_timestamp: AtomicI64::new(0),
                 chan,
             }).inspect_err(|e|
@@ -3281,13 +3299,13 @@ impl Adapter {
         }
     }
 
-    pub fn queue_scanout(&self, source: D3DDDI_VIDEO_PRESENT_SOURCE_ID, alloc: &Arc<Allocation>, addr: u64) -> Result<(), NtStatus> {
+    pub fn queue_scanout(&self, source: D3DDDI_VIDEO_PRESENT_SOURCE_ID, alloc: &Arc<Allocation>, kind: Scanout) -> Result<(), NtStatus> {
         trace!("{}", function!());
         let state = check_state!(self)?;
         let targets = self.targets_for_source(source)?;
 
         for &scanout in targets {
-            if let Some((dropped_addr, dropped_alloc)) = state.outputs[scanout as usize].as_ref().unwrap().flipq.force_push((alloc.clone(), addr)) {
+            if let Some((dropped_addr, dropped_alloc)) = state.outputs[scanout as usize].as_ref().unwrap().flipq.force_push((alloc.clone(), kind)) {
                 trace!("{}: dropped scanout: {:?}", function!(), dropped_alloc);
             }
         }

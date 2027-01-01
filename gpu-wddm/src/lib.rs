@@ -64,7 +64,7 @@ mod process;
 pub const VIRTIO_GPU_INVALID_TAG: u64 = 0xDEAD_DEAD_DEAD_DEAD;
 
 use crate::uapi::{Tagged, TaggedExt, CreateAllocation, CreateResource, Allocate3d, Pointer64, ContextInit, ESCAPE_CONTEXT_INIT_TAG, CapsetId};
-use crate::adapter::{Adapter, NtStatus, Engine};
+use crate::adapter::{Adapter, NtStatus, Engine, Scanout};
 use crate::device::{Device, Context, HwQueue};
 use crate::allocation::Allocation;
 use crate::command::{Command, CommandDmaPrivate};
@@ -259,7 +259,7 @@ pub unsafe extern "C" fn driver_entry(
 
     // WDDM2.1
     //initial_data.DxgkDdiCheckMultiPlaneOverlaySupport3 = Some(check_multiplane_overlay_support3);
-    //initial_data.DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3 = Some(set_vidpn_source_address_with_multiplane_overlay3);
+    initial_data.DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3 = Some(set_vidpn_source_address_with_multiplane_overlay3);
     //initial_data.DxgkDdiPostMultiPlaneOverlayPresent = Some(post_multi_plane_overlay_present);
     initial_data.DxgkDdiValidateUpdateAllocationProperty = Some(validate_update_allocation_property);
     initial_data.DxgkDdiControlModeBehavior = Some(control_mode_behaviour);
@@ -1499,7 +1499,7 @@ unsafe extern "C" fn set_vidpn_source_address(adapter: HANDLE, set_vidpn_source_
 
     //warn!("{}: queue scanout {}: alloc id {:?} / phys {}:{}, strong: {}, weak: {}", function!(), source, alloc.id(), seg, addr, Arc::strong_count(&alloc), Arc::weak_count(&alloc));
 
-    match gpu.queue_scanout(source, &alloc, addr) {
+    match gpu.queue_scanout(source, &alloc, Scanout::PhysicalAddress(addr)) {
         Ok(()) => STATUS::SUCCESS,
         Err(e) => {
             error!("{}: failed to queue scanout: {:?}", function!(), e);
@@ -2114,14 +2114,27 @@ unsafe extern "C" fn set_vidpn_source_address_with_multiplane_overlay3(adapter: 
         return STATUS::SUCCESS.to_u32()
     }
 
-    // TODO: this is an ugly hack to workaround NULL dereference in dxgkrnl
-    // It really should not expect us to set set_vidpn_source_address_with_multiplane_overlay3
-    if planes.len() == 1 && planes[0].ContextCount == 1 {
+    if !set_vidpn_source_address_with_multiplane_overlay3.pPostComposition.is_null() {
+        let post_composition = check_arg!(set_vidpn_source_address_with_multiplane_overlay3.pPostComposition);
+        assert!(post_composition.Rotation == D3DDDI_ROTATION::D3DDDI_ROTATION_IDENTITY);
+    }
+
+    if planes.len() == 1 && planes[0].ContextCount == 1 && planes[0].LayerIndex == 0 {
+        assert!(planes[0].InputFlags.Enabled());
+
         let context_data = slice_from_raw_parts(unsafe { transmute::<_, *mut &DXGK_PRIMARYCONTEXTDATA>(planes[0].ppContextData) }, planes[0].ContextCount as _)[0];
         let alloc = check_handle_arc!(context_data.hAllocation: Allocation);
         let source = set_vidpn_source_address_with_multiplane_overlay3.VidPnSourceId;
+        let present_id = planes[0].PresentId;
 
-        return match gpu.queue_scanout(source, &alloc, 0) {
+        // Because we can't stop current allocation from being scanned out, we cannot properly implement FlipImmediate.
+        // In terms of VkPresentModeKHR, what we currently implement is VK_PRESENT_MODE_MAILBOX_KHR.
+        // It should be good enough for FlipOnNextVSync (though we currently ignore TargetFlipTime), and is a best effort
+        // implementation for others. We could try to simulate FlipImmediate and FlipImmediateNoTearing by invoking
+        // VidPnOutput::scanout here, but we'd need PrePresentNeeded + RetryAtLowerIrql.
+        // It's still slightly incorrect for FlipImmediate, but seems to be essentially a perfect fit for FlipImmediateNoTearing.
+        // And even the current best-effort implementation seems good enough anyway.
+        return match gpu.queue_scanout(source, &alloc, Scanout::PresentId(present_id)) {
             Ok(()) => STATUS::SUCCESS,
             Err(e) => {
                 error!("{}: failed to queue scanout: {:?}", function!(), e);

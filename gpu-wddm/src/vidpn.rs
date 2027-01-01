@@ -9,6 +9,7 @@ use core::{
         DerefMut,
     },
     sync::atomic::{
+        AtomicU16,
         AtomicI64,
         AtomicU64,
         AtomicPtr,
@@ -1014,8 +1015,8 @@ const FPS: u8 = 60;
 
 pub struct FlipTimerContext {
     pub addrs: [AtomicU64; 16],
-    //pub addrs: [(AtomicU64, AtomicPtr<Allocation>); 16],
-    pub flipq: [Option<Arc<ArrayQueue<(Arc<Allocation>, u64)>>>; 16],
+    pub addrs_mask: AtomicU16,
+    pub flipq: [Option<Arc<ArrayQueue<(Arc<Allocation>, Scanout)>>>; 16],
     pub shared_primaries: [AtomicWeak<Allocation>; 16],
     pub num_scanouts: u8,
     pub vsync_enabled: AtomicBool,
@@ -1030,6 +1031,27 @@ impl FlipTimerContext {
         scanout < self.num_scanouts as usize
     }
 
+    // There is no race here because only a single flip callback can be running at a time
+    fn store_address(&self, scanout: usize, kind: Scanout) {
+        let bit = 1 << scanout;
+        if let Scanout::PhysicalAddress(addr) = kind {
+            self.addrs[scanout].store(addr, Ordering::Release);
+            self.addrs_mask.fetch_or(bit, Ordering::AcqRel);
+        } else {
+            self.addrs_mask.fetch_and(!bit, Ordering::AcqRel);
+        }
+    }
+
+    fn load_address(&self, scanout: usize) -> Option<u64> {
+        let bit = 1 << scanout;
+
+        if self.addrs_mask.load(Ordering::Acquire) & bit != 0 {
+            Some(self.addrs[scanout].load(Ordering::Acquire))
+        } else {
+            None
+        }
+    }
+
     fn flip(&self) {
         let mut scanouts = [None; 16];
         let mut scanout_sent = false;
@@ -1039,13 +1061,11 @@ impl FlipTimerContext {
                 continue;
             };
 
-            let Some((alloc, addr)) = q.pop() else {
-                if !self.chan.flips_pending(i as _) {
-                    let addr = self.addrs[i].load(Ordering::Acquire);
-
+            let Some((alloc, kind)) = q.pop() else {
+                if !self.chan.flips_pending(i as _) && let Some(addr) = self.load_address(i) {
                     if let Some(alloc) = self.shared_primaries[i].load(Ordering::Acquire).as_ref().and_then(Weak::upgrade) && alloc.take_dirty() {
                         if let Some(res_id) = alloc.id() && let Some(rect) = alloc.rect() {
-                            if let Err(e) = self.chan.resource_flush_and_vsync(res_id, rect, i as _, addr) {
+                            if let Err(e) = self.chan.resource_flush_and_vsync(res_id, rect, i as _, Scanout::PhysicalAddress(addr)) {
                                 error!("{}: failed to flush resource: {:?}", function!(), e);
                                 // Try again on the next tick rather than lose the write
                                 alloc.mark_dirty();
@@ -1057,12 +1077,13 @@ impl FlipTimerContext {
                             error!("{}: unflushable resource: id {:?}, rect {:?}", function!(), alloc.id(), alloc.rect());
                         }
                     }
-                    scanouts[i] = Some(PHYSICAL_ADDRESS { QuadPart: addr as _ });
+                    scanouts[i] = Some(Scanout::PhysicalAddress(addr));
                 }
                 continue;
             };
 
-            self.addrs[i].store(addr, Ordering::Release);
+            self.store_address(i, kind);
+
             // The flip shows whatever was written to it so far
             alloc.take_dirty();
 
@@ -1073,9 +1094,9 @@ impl FlipTimerContext {
             }
 
             trace!("{}: alloc id {:?}: strong: {}, weak: {}", function!(), alloc.id(), Arc::strong_count(&alloc), Arc::weak_count(&alloc));
-            trace!("{}: scanout {}: vsync {:x} for alloc {:?}", function!(), i, addr, alloc.id());
+            trace!("{}: scanout {}: vsync {:x?} for alloc {:?}", function!(), i, kind, alloc.id());
 
-            let _ = VidPnOutput::scanout(i as _, &self.chan, &alloc, addr);
+            let _ = VidPnOutput::scanout(i as _, &self.chan, &alloc, kind);
             scanout_sent = true;
         }
 
@@ -1569,7 +1590,7 @@ pub struct VidPnOutput {
     pub edid: Box<gpu::Edid>,
     pub current_mode: Option<usize>,
     pub modes: Vec<MonitorMode>,
-    pub flipq: Arc<ArrayQueue<(Arc<Allocation>, u64)>>,
+    pub flipq: Arc<ArrayQueue<(Arc<Allocation>, Scanout)>>,
     // TODO: FAST_MUTEX
     pub cursor: mutex::SpinMutex<Option<Cursor>>,
     // pub framebuffer: Option<(NonZero<u32>, Box<[u8]>)>, // res_id, buf
@@ -1602,7 +1623,7 @@ impl VidPnOutput {
             )
             .collect();
 
-        let flipq = Arc::new(ArrayQueue::new(128));
+        let flipq = Arc::new(ArrayQueue::new(1));
 
         let current_mode = if info.enabled == 0 {
             None
@@ -1702,7 +1723,7 @@ impl VidPnOutput {
         cursor.as_ref().unwrap().transfer_and_update_async(chan, &self.async_cursor_transfer, scanout)
     }
 
-    pub fn scanout(scanout: u32, chan: &GpuChannel, alloc: &Allocation, addr: u64) -> Result<(), NtStatus> {
+    pub fn scanout(scanout: u32, chan: &GpuChannel, alloc: &Allocation, kind: Scanout) -> Result<(), NtStatus> {
         let res_id = alloc.id().ok_or(STATUS::PENDING).inspect_err(|e|
             error!("{}: allocation {:?} was not created yet", function!(), alloc)
         )?;
@@ -1748,7 +1769,7 @@ impl VidPnOutput {
 
         // TODO: it should be enough to flush each resource once, but it only
         // matters when monitors are duplicated which isn't a common use case
-        chan.resource_flush_and_vsync(res_id, rect, scanout, addr)
+        chan.resource_flush_and_vsync(res_id, rect, scanout, kind)
     }
 }
 
