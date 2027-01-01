@@ -2971,13 +2971,10 @@ impl Adapter {
         Self::allocate_full(&state.queue_handler.chan, create_allocation)
     }
 
-    pub fn destroy_allocation_inner(chan: &GpuChannel, alloc: &Allocation) {
+    pub fn destroy_allocation(chan: &GpuChannel, alloc: &Allocation) {
         let Some(id) = alloc.id() else {
-            // No need to destroy resources which were never created
             return;
         };
-
-        //warn!("Destroying allocation: {:?}", alloc);
 
         if alloc.is_mapped() {
             debug!("{}: unmapping blob: {:?}", function!(), alloc);
@@ -2991,50 +2988,30 @@ impl Adapter {
         );
     }
 
-    pub fn destroy_allocation(chan: &GpuChannel, alloc: Arc<Allocation>) {
-        debug!("{}: destroying allocation: {:?} (strong: {}, weak: {})", function!(), alloc, Arc::strong_count(&alloc), Arc::weak_count(&alloc));
-
-        let n = alloc.attached_devices_count();
-        if let Some(alloc) = Arc::into_inner(alloc) {
-            if n > 0 {
-                warn!("{}: allocation dropped (attached devices: {}): {:?}", function!(), alloc.attached_devices_count(), alloc);
-            } else {
-                trace!("{}: allocation dropped (attached devices: {}): {:?}", function!(), alloc.attached_devices_count(), alloc);
-            }
-            Self::destroy_allocation_inner(chan, &alloc)
-        } else {
-            error!("{}: allocation is still in use (attached devices: {})", function!(), n);
-            // Memory leak is safe
-            //Self::destroy_allocation_inner(chan, &alloc)
-        }
-    }
-
     pub fn deallocate(&self, destroy_allocation: &DXGKARG_DESTROYALLOCATION) -> Result<(), NtStatus> {
         let state = check_state!(self)?;
         let chan = &state.queue_handler.chan;
-
-        /*
-        if destroy_allocation.Flags.DestroyResource() {
-            if let Some(resource) = <Resource as TaggedExt>::from_arc_handle_owned(destroy_allocation.hResource) {
-                drop(resource);
-            } else {
-                error!("{}: invalid resource handle: {:?}", function!(), destroy_allocation.hResource);
-            }
-        }
-        */
-
         let allocations = slice_from_raw_parts(destroy_allocation.pAllocationList, destroy_allocation.NumAllocations as _);
 
         for handle in allocations {
-            let Some(alloc) = <Allocation as TaggedExt>::from_arc_handle_owned((*handle) as *mut _) else {
+            let Some(mut alloc) = <Allocation as TaggedExt>::from_arc_handle_owned((*handle) as *mut _) else {
                 continue;
             };
 
-            if alloc.is_blob() {
-                debug!("{}: blob handle: {:?}", function!(), handle);
-            }
+            let mut i = 0usize;
+            let alloc = loop {
+                alloc = match Arc::try_unwrap(alloc) {
+                    Ok(alloc) => break alloc,
+                    Err(alloc) => alloc,
+                };
+                i += 1;
+                if i.is_multiple_of(1024) {
+                    warn!("{}: trying to destroy alloc {:?} iter {} (strong count {}, weak count {})", function!(), alloc, i, Arc::strong_count(&alloc), Arc::weak_count(&alloc));
+                }
+                core::hint::spin_loop();
+            };
 
-            Self::destroy_allocation(&chan, alloc);
+            Self::destroy_allocation(chan, &alloc)
         }
 
         Ok(())

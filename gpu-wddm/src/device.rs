@@ -912,16 +912,6 @@ impl Device {
             };
             if let Some(alloc) = device_specific.alloc.upgrade() {
                 alloc.detach_from_device(device_specific)?;
-                if let Some(alloc) = Arc::into_inner(alloc) {
-                    let n = alloc.attached_devices_count();
-                    if n > 0 {
-                        warn!("{}: dropping last allocation instance (attached devices: {}) {:?}", function!(), n, alloc);
-                    } else {
-                        trace!("{}: dropping last allocation instance (attached devices: {}) {:?}", function!(), n, alloc);
-                    }
-
-                    Adapter::destroy_allocation_inner(&self.chan, &alloc);
-                }
             } else {
                 error!("{}: failed to close allocation which no longer exists", function!());
             }
